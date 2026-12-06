@@ -73,7 +73,7 @@ struct CheckLocalSpeech {
             ticket: UUID(), updated: 100.0, phase: .delivering, delivery: delivery, message: nil
         )
         let deliveryFile = directory.appendingPathComponent("delivery-\(claim.uuidString).json")
-        try session.writeDelivery("draft", for: claim)
+        try session.writeDelivery("draft", for: claim, expiresAt: 102.0)
         try session.publish(delivering)
         guard session.status(now: 103.5) == nil, FileManager.default.fileExists(atPath: deliveryFile.path) else {
             throw SessionFixtureError(message: "Borderline stale delivery should remain until 5s")
@@ -84,7 +84,7 @@ struct CheckLocalSpeech {
             throw SessionFixtureError(message: "Expired delivery past 5s should delete payload without deleting session.json")
         }
 
-        try session.writeDelivery("draft", for: claim)
+        try session.writeDelivery("draft", for: claim, expiresAt: 102.0)
         try session.publish(delivering)
         guard session.status(now: 99.0) == nil,
               !FileManager.default.fileExists(atPath: deliveryFile.path),
@@ -92,13 +92,102 @@ struct CheckLocalSpeech {
             throw SessionFixtureError(message: "Negative-age delivery should delete payload without deleting session.json")
         }
 
-        try session.writeDelivery("draft", for: claim)
-        guard session.takeDelivery(for: claim) == "draft",
-              session.takeDelivery(for: claim) == nil,
-              !FileManager.default.fileExists(atPath: deliveryFile.path) else {
+        let orphan = UUID()
+        let orphanFile = directory.appendingPathComponent("delivery-\(orphan.uuidString).json")
+        let resultStatus = KeyboardSession.Status(
+            ticket: UUID(), updated: 100.0, phase: .result, delivery: nil, message: nil
+        )
+        try session.writeDelivery("orphan", for: orphan, expiresAt: 102.0)
+        try session.publish(resultStatus)
+        guard session.status(now: 103.5) == nil, FileManager.default.fileExists(atPath: orphanFile.path) else {
+            throw SessionFixtureError(message: "Borderline orphan delivery in non-delivering state should remain until 5s")
+        }
+        guard session.status(now: 105.5) == nil, !FileManager.default.fileExists(atPath: orphanFile.path) else {
+            throw SessionFixtureError(message: "Expired orphan delivery in non-delivering state was not swept")
+        }
+
+        let orphanClaimed = directory.appendingPathComponent("claimed-\(orphan.uuidString)-\(UUID().uuidString).json")
+        try session.writeDelivery("orphan", for: orphan, expiresAt: 102.0)
+        try FileManager.default.moveItem(at: orphanFile, to: orphanClaimed)
+        try? FileManager.default.removeItem(at: sessionFile)
+        guard session.status(now: 103.5) == nil, FileManager.default.fileExists(atPath: orphanClaimed.path) else {
+            throw SessionFixtureError(message: "Borderline orphan without session.json should remain until 5s")
+        }
+        guard session.status(now: 105.5) == nil, !FileManager.default.fileExists(atPath: orphanClaimed.path) else {
+            throw SessionFixtureError(message: "Expired orphan claimed file without session.json was not swept")
+        }
+
+        try session.writeDelivery("orphan", for: orphan, expiresAt: 102.0)
+        guard session.status(now: 99.0) == nil, !FileManager.default.fileExists(atPath: orphanFile.path) else {
+            throw SessionFixtureError(message: "Post-reboot orphan without session.json was not swept")
+        }
+
+        try session.writeDelivery("draft", for: claim, expiresAt: 102.0)
+        guard session.takeDelivery(for: claim, now: 100.5) == "draft",
+              session.takeDelivery(for: claim, now: 100.5) == nil,
+              !FileManager.default.fileExists(atPath: deliveryFile.path),
+              claimedFiles(in: directory).isEmpty else {
             throw SessionFixtureError(message: "takeDelivery did not consume payload once")
         }
+
+        try session.writeDelivery("expired", for: claim, expiresAt: 102.0)
+        guard session.takeDelivery(for: claim, now: 102.5) == nil,
+              !FileManager.default.fileExists(atPath: deliveryFile.path),
+              claimedFiles(in: directory).isEmpty else {
+            throw SessionFixtureError(message: "takeDelivery returned an expired payload")
+        }
+
+        try session.writeDelivery("reboot", for: claim, expiresAt: 102.0)
+        guard session.takeDelivery(for: claim, now: 99.0) == nil,
+              !FileManager.default.fileExists(atPath: deliveryFile.path),
+              claimedFiles(in: directory).isEmpty else {
+            throw SessionFixtureError(message: "takeDelivery returned a post-reboot payload")
+        }
+
+        try session.writeDelivery("revoked", for: claim, expiresAt: 102.0)
+        session.removeDelivery(for: claim)
+        guard session.takeDelivery(for: claim, now: 100.5) == nil,
+              claimedFiles(in: directory).isEmpty else {
+            throw SessionFixtureError(message: "takeDelivery returned a revoked payload")
+        }
+
+        let activeStatus = KeyboardSession.Status(
+            ticket: UUID(), updated: 105.0, phase: .ready, delivery: nil, message: nil
+        )
+        let staleClaimed = directory.appendingPathComponent("claimed-\(orphan.uuidString)-\(UUID().uuidString).json")
+        try session.writeDelivery("stale-claimed", for: orphan, expiresAt: 102.0)
+        try FileManager.default.moveItem(at: orphanFile, to: staleClaimed)
+        try session.publish(activeStatus)
+        guard session.status(now: 105.5) != nil, FileManager.default.fileExists(atPath: staleClaimed.path) else {
+            throw SessionFixtureError(message: "Fresh status check should keep active session valid")
+        }
+        session.sweepExpiredDeliveries(now: 103.5)
+        guard FileManager.default.fileExists(atPath: staleClaimed.path) else {
+            throw SessionFixtureError(message: "Active sweep deleted borderline claimed file before 5s")
+        }
+        session.sweepExpiredDeliveries(now: 105.5)
+        guard !FileManager.default.fileExists(atPath: staleClaimed.path),
+              FileManager.default.fileExists(atPath: sessionFile.path) else {
+            throw SessionFixtureError(message: "Active sweep did not remove expired claimed file")
+        }
+
+        let liveClaimed = directory.appendingPathComponent("claimed-\(claim.uuidString)-\(UUID().uuidString).json")
+        try session.writeDelivery("discard-claimed", for: claim, expiresAt: 102.0)
+        try FileManager.default.moveItem(at: deliveryFile, to: liveClaimed)
+        session.removeDelivery(for: claim)
+        guard FileManager.default.fileExists(atPath: liveClaimed.path) else {
+            throw SessionFixtureError(message: "removeDelivery without includeClaimed should leave claimed file")
+        }
+        session.removeDelivery(for: claim, includeClaimed: true)
+        guard !FileManager.default.fileExists(atPath: liveClaimed.path) else {
+            throw SessionFixtureError(message: "removeDelivery(includeClaimed: true) did not delete claimed file")
+        }
         print("Keyboard session fixture passed")
+    }
+
+    private static func claimedFiles(in directory: URL) -> [URL] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.lastPathComponent.hasPrefix("claimed-") }
     }
 
     private struct SessionFixtureError: LocalizedError {

@@ -13,6 +13,7 @@ struct KeyboardSession {
 
     private struct Payload: Codable {
         var text: String
+        var expiresAt: Double
     }
 
     struct Status: Codable {
@@ -47,13 +48,11 @@ struct KeyboardSession {
     }
 
     func status(now: Double? = nil) -> Status? {
-        guard let status = read(Status.self, "session.json") else { return nil }
-        let current = now ?? Self.monotonicNow()
-        let age = current - status.updated
-        if (0..<3).contains(age) { return status }
-        if let delivery = status.delivery, age < 0 || age >= 5 {
-            removeDelivery(for: delivery.claim)
+        if let status = read(Status.self, "session.json") {
+            let current = now ?? Self.monotonicNow()
+            if (0..<3).contains(current - status.updated) { return status }
         }
+        sweepExpiredDeliveries(now: now)
         return nil
     }
 
@@ -61,19 +60,35 @@ struct KeyboardSession {
         try write(status, "session.json")
     }
 
-    func writeDelivery(_ text: String, for claim: UUID) throws {
-        try write(Payload(text: text), deliveryName(for: claim))
+    func writeDelivery(_ text: String, for claim: UUID, expiresAt: Double) throws {
+        try write(Payload(text: text, expiresAt: expiresAt), deliveryName(for: claim))
     }
 
-    func takeDelivery(for claim: UUID) -> String? {
-        let name = deliveryName(for: claim)
-        let text = read(Payload.self, name)?.text
-        removeDelivery(for: claim)
-        return text
+    func takeDelivery(for claim: UUID, now: Double? = nil) -> String? {
+        let source = container.appendingPathComponent(deliveryName(for: claim))
+        let claimed = container.appendingPathComponent("claimed-\(claim.uuidString)-\(UUID().uuidString).json")
+        do {
+            try FileManager.default.moveItem(at: source, to: claimed)
+        } catch {
+            return nil
+        }
+        defer { try? FileManager.default.removeItem(at: claimed) }
+        guard let payload = read(Payload.self, claimed.lastPathComponent) else { return nil }
+        let current = now ?? Self.monotonicNow()
+        guard current < payload.expiresAt, payload.expiresAt - current <= 2.5 else { return nil }
+        return payload.text
     }
 
-    func removeDelivery(for claim: UUID) {
+    func removeDelivery(for claim: UUID, includeClaimed: Bool = false) {
         try? FileManager.default.removeItem(at: container.appendingPathComponent(deliveryName(for: claim)))
+        guard includeClaimed,
+              let files = try? FileManager.default.contentsOfDirectory(at: container, includingPropertiesForKeys: nil) else {
+            return
+        }
+        let prefix = "claimed-\(claim.uuidString)-"
+        for url in files where url.lastPathComponent.hasPrefix(prefix) && url.pathExtension == "json" {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     func command() -> Command? { read(Command.self, "command.json") }
@@ -86,9 +101,30 @@ struct KeyboardSession {
         guard let files = try? FileManager.default.contentsOfDirectory(at: container, includingPropertiesForKeys: nil) else {
             return
         }
-        for url in files where url.lastPathComponent.hasPrefix("delivery-") && url.pathExtension == "json" {
+        for url in files where isDeliveryFile(url) {
             try? FileManager.default.removeItem(at: url)
         }
+    }
+
+    func sweepExpiredDeliveries(now: Double? = nil) {
+        guard let files = try? FileManager.default.contentsOfDirectory(at: container, includingPropertiesForKeys: nil) else {
+            return
+        }
+        for url in files where isDeliveryFile(url) {
+            guard let payload = read(Payload.self, url.lastPathComponent) else {
+                try? FileManager.default.removeItem(at: url)
+                continue
+            }
+            let current = now ?? Self.monotonicNow()
+            if current >= payload.expiresAt + 3 || payload.expiresAt - current > 2.5 {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
+    private func isDeliveryFile(_ url: URL) -> Bool {
+        let name = url.lastPathComponent
+        return url.pathExtension == "json" && (name.hasPrefix("delivery-") || name.hasPrefix("claimed-"))
     }
 
     private func deliveryName(for claim: UUID) -> String { "delivery-\(claim.uuidString).json" }
