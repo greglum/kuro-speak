@@ -1,0 +1,91 @@
+name: PromptDictation
+options:
+  deploymentTarget:
+    macOS: "26.0"
+    iOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SUPPORTS_MACCATALYST: NO
+targets:
+  PromptDictationMac:
+    type: application
+    platform: macOS
+    sources:
+      - Mac
+      - Shared/LocalDictation.swift
+    settings:
+      base:
+        PRODUCT_NAME: Prompt Dictation
+        PRODUCT_BUNDLE_IDENTIFIER: com.greglum.promptdictation.mac
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: Record audio for on-device dictation.
+        INFOPLIST_KEY_LSUIElement: YES
+  PromptDictationMobile:
+    type: application
+    platform: iOS
+    sources:
+      - iOS
+      - Shared
+    dependencies:
+      - target: PromptDictationKeyboard
+        embed: true
+    entitlements:
+      path: Configuration/Mobile.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.greglum.promptdictation]
+    info:
+      path: Configuration/Mobile.plist
+      properties:
+        CFBundleDisplayName: Prompt Dictation
+        NSMicrophoneUsageDescription: Record audio for on-device dictation.
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIBackgroundModes: [audio]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.greglum.promptdictation
+  PromptDictationKeyboard:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Keyboard
+      - Shared/KeyboardSession.swift
+    entitlements:
+      path: Configuration/Keyboard.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.greglum.promptdictation]
+    info:
+      path: Configuration/Keyboard.plist
+      properties:
+        CFBundleDisplayName: Prompt Dictation
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).DictationKeyboard
+          NSExtensionAttributes:
+            IsASCIICapable: true
+            PrimaryLanguage: en-US
+            RequestsOpenAccess: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.greglum.promptdictation.keyboard
+        APPLICATION_EXTENSION_API_ONLY: YES
+schemes:
+  PromptDictationMac:
+    build:
+      targets:
+        PromptDictationMac: all
+  PromptDictationMobile:
+    build:
+      targets:
+        PromptDictationMobile: all
