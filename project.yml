@@ -40,6 +40,8 @@ targets:
       path: Configuration/Mobile.plist
       properties:
         CFBundleDisplayName: Kuro Speak
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSMicrophoneUsageDescription: Record audio for on-device dictation.
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
@@ -69,6 +71,8 @@ targets:
       path: Configuration/Keyboard.plist
       properties:
         CFBundleDisplayName: Kuro Speak
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.keyboard-service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).DictationKeyboard
