@@ -277,10 +277,6 @@ final class MobileDictation {
     }
 
     func discard() {
-        if isFinishingTranscription {
-            cancelTranscription()
-            message = nil
-        }
         guard transcript != nil else { return }
         let publish = isActive && (phase == .result || phase == .recovery)
         clearResult()
@@ -289,10 +285,10 @@ final class MobileDictation {
 
     func copy() {
         guard let text = transcript else { return }
-        discard()
         UIPasteboard.general.setItems([["public.utf8-plain-text": text]], options: [.localOnly: true])
-        message = "Transcript copied."
-        if isActive { _ = publishStatus() }
+        let publish = isActive && (phase == .result || phase == .recovery)
+        clearResult(message: "Transcript copied.")
+        if publish { _ = publishStatus() }
     }
 
     private func tick() -> Bool {
