@@ -1,15 +1,17 @@
 import AVFoundation
+import Darwin
 import Foundation
 import Speech
 
 enum DictationError: LocalizedError {
-    case microphoneDenied, microphoneUnavailable, modelUnavailable, emptyRecording
+    case microphoneDenied, microphoneUnavailable, microphoneInterrupted, modelUnavailable, emptyRecording
     case sharedContainerUnavailable
 
     var errorDescription: String? {
         switch self {
         case .microphoneDenied: "Allow microphone access in Settings, then try again."
         case .microphoneUnavailable: "No microphone is available."
+        case .microphoneInterrupted: "The microphone stopped. Start a new recording."
         case .modelUnavailable: "On-device English transcription is unavailable on this device."
         case .emptyRecording: "No speech was recognized. Try again."
         case .sharedContainerUnavailable: "Keyboard sharing is unavailable. Check the app group and signing."
@@ -63,8 +65,17 @@ enum LocalSpeech {
 final class DictationMicrophone {
     private let engine = AVAudioEngine()
     private let recording = RecordingFile()
+    private let recordingDirectory: URL
     private var format: AVAudioFormat?
     private var fileURL: URL?
+
+    var isActive: Bool { format != nil && engine.isRunning }
+
+    init(temporaryDirectory: URL = FileManager.default.temporaryDirectory) {
+        let bundle = Bundle.main.bundleIdentifier ?? "com.greglum.promptdictation"
+        recordingDirectory = temporaryDirectory.appendingPathComponent("\(bundle).recordings")
+        removeAbandonedRecordings()
+    }
 
     func activate() throws {
         let input = engine.inputNode
@@ -86,8 +97,11 @@ final class DictationMicrophone {
 
     func begin() throws {
         guard let format, engine.isRunning else { throw DictationError.microphoneUnavailable }
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString).appendingPathExtension("caf")
+        let directory = recordingDirectory
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+        )
+        let url = directory.appendingPathComponent("\(getpid())-\(UUID().uuidString).caf")
         do {
             try recording.open(url, format: format)
             fileURL = url
@@ -102,10 +116,29 @@ final class DictationMicrophone {
         fileURL = nil
         do {
             try recording.close()
+            guard isActive else { throw DictationError.microphoneInterrupted }
             return url
         } catch {
             try? FileManager.default.removeItem(at: url)
             throw error
+        }
+    }
+
+    private func removeAbandonedRecordings() {
+        let manager = FileManager.default
+        guard let files = try? manager.contentsOfDirectory(
+            at: recordingDirectory, includingPropertiesForKeys: nil
+        ) else { return }
+
+        for url in files where url.pathExtension == "caf" {
+            let parts = url.deletingPathExtension().lastPathComponent.split(separator: "-", maxSplits: 1)
+            guard parts.count == 2, let pid = pid_t(parts[0]), pid > 0, pid != getpid(),
+                  UUID(uuidString: String(parts[1])) != nil else { continue }
+            #if os(macOS)
+            // A separately launched Mac app can still own its recording.
+            guard kill(pid, 0) == -1, errno == ESRCH else { continue }
+            #endif
+            try? manager.removeItem(at: url)
         }
     }
 

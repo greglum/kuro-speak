@@ -6,17 +6,19 @@ import UIKit
 @Observable
 final class MobileDictation {
     private let transport = KeyboardSession()
-    private let microphone = DictationMicrophone()
+    private var microphone = DictationMicrophone()
     private var session: UUID?
-    private var lastCommand: UUID?
-    private var deadline = Date.distantPast
+    private var startup: UUID?
+    private var ticket = UUID()
+    private var delivery: KeyboardSession.Delivery?
+    private var deadline = ContinuousClock.now
     private var heartbeat: Task<Void, Never>?
     private var transcription: Task<Void, Never>?
     private var prepared = false
 
     private(set) var phase = KeyboardSession.Phase.ready
-    private(set) var isStarting = false
-    private(set) var isActive = false
+    var isStarting: Bool { startup != nil }
+    var isActive: Bool { session != nil }
     private(set) var transcript: String?
     private(set) var message: String?
 
@@ -24,26 +26,33 @@ final class MobileDictation {
 
     func enable() async {
         guard !isStarting, !isActive else { return }
-        isStarting = true
+        let attempt = UUID()
+        startup = attempt
         message = nil
-        defer { isStarting = false }
+        defer {
+            if startup == attempt { startup = nil }
+        }
         do {
             guard transport != nil else { throw DictationError.sharedContainerUnavailable }
             guard await AVAudioApplication.requestRecordPermission() else {
                 throw DictationError.microphoneDenied
             }
+            guard startup == attempt else { return }
             if !prepared {
                 try await LocalSpeech.prepare()
+                guard startup == attempt else { return }
                 prepared = true
             }
+            guard UIApplication.shared.applicationState != .background else {
+                end(message: "Open Prompt Dictation to start a keyboard session.")
+                return
+            }
             let audio = AVAudioSession.sharedInstance()
-            try audio.setCategory(.record, mode: .default)
+            try audio.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers])
             try audio.setActive(true)
             try microphone.activate()
             session = UUID()
-            isActive = true
-            phase = .ready
-            deadline = .now.addingTimeInterval(300)
+            transition(to: .ready, expiresIn: .seconds(300))
             heartbeat = Task { [weak self] in
                 while !Task.isCancelled {
                     guard self?.tick() == true else { return }
@@ -52,7 +61,7 @@ final class MobileDictation {
                 }
             }
         } catch {
-            end(message: error.localizedDescription)
+            if startup == attempt { end(message: error.localizedDescription) }
         }
     }
 
@@ -62,23 +71,28 @@ final class MobileDictation {
         heartbeat = nil
         transcription?.cancel()
         transcription = nil
+        startup = nil
         session = nil
         transcript = nil
+        delivery = nil
         transport?.clear()
         microphone.deactivate()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        isActive = false
         phase = .ready
         self.message = message
+    }
+
+    func mediaServicesReset() {
+        end(message: "Audio services restarted. Start a new session when ready.")
+        microphone = DictationMicrophone()
     }
 
     func start() {
         guard isActive, phase == .ready || phase == .failed else { return }
         do {
             try microphone.begin()
-            phase = .recording
             message = nil
-            deadline = .now.addingTimeInterval(180)
+            transition(to: .recording, expiresIn: .seconds(180))
         } catch {
             end(message: error.localizedDescription)
         }
@@ -88,21 +102,18 @@ final class MobileDictation {
         guard let session, phase == .recording else { return }
         do {
             let url = try microphone.finish()
-            phase = .processing
-            deadline = .now.addingTimeInterval(45)
+            transition(to: .processing, expiresIn: .seconds(45))
             transcription = Task {
                 defer { try? FileManager.default.removeItem(at: url) }
                 do {
                     let text = try await LocalSpeech.transcribe(url)
                     guard self.session == session, !Task.isCancelled else { return }
                     transcript = text
-                    phase = .result
-                    deadline = .now.addingTimeInterval(45)
+                    transition(to: .result, expiresIn: .seconds(45))
                 } catch {
                     guard self.session == session, !Task.isCancelled else { return }
                     message = error.localizedDescription
-                    phase = .failed
-                    deadline = .now.addingTimeInterval(300)
+                    transition(to: .failed, expiresIn: .seconds(300))
                 }
             }
         } catch {
@@ -111,57 +122,79 @@ final class MobileDictation {
     }
 
     func discard() {
-        guard phase == .result else { return }
-        transcript = nil
-        phase = .ready
-        deadline = .now.addingTimeInterval(300)
-        _ = tick()
+        guard phase == .result || phase == .recovery else { return }
+        clearResult()
+        _ = publishStatus()
     }
 
     func copy() {
-        guard let transcript else { return }
+        guard phase == .result || phase == .recovery, let transcript else { return }
+        discard()
         UIPasteboard.general.setItems(
             [["public.utf8-plain-text": transcript]], options: [.localOnly: true]
         )
-        discard()
     }
 
     private func tick() -> Bool {
-        guard let transport, let session else { return false }
-        if Date.now >= deadline {
+        guard let transport, isActive else { return false }
+        guard microphone.isActive else {
+            end(message: "The microphone stopped. Start a new session when ready.")
+            return false
+        }
+        if ContinuousClock.now >= deadline {
             switch phase {
             case .recording: stop()
-            case .result:
-                transcript = nil
-                phase = .ready
-                deadline = .now.addingTimeInterval(300)
+            case .result, .recovery: clearResult()
+            case .delivering:
+                transcript = delivery?.text
+                delivery = nil
+                message = "Insertion wasn’t confirmed. Check the draft before copying the transcript."
+                transition(to: .recovery, expiresIn: .seconds(45))
             default:
                 end(message: "Keyboard session ended. Start a new session to dictate.")
                 return false
             }
         }
-        if let command = transport.command(), command.session == session, command.id != lastCommand {
-            lastCommand = command.id
+        if let command = transport.command(), command.ticket == ticket {
             switch command.action {
             case .start: start()
             case .stop: stop()
-            case .discard:
-                if phase == .result {
-                    transcript = nil
-                    phase = .ready
-                    deadline = .now.addingTimeInterval(300)
+            case let .insert(claim):
+                if phase == .result, let transcript {
+                    self.transcript = nil
+                    delivery = .init(claim: claim, text: transcript, expiresAt: .now.addingTimeInterval(2))
+                    transition(to: .delivering, expiresIn: .seconds(2))
                 }
+            case let .completeInsertion(claim):
+                if delivery?.claim == claim { clearResult() }
             }
         }
-        guard isActive else { return false }
+        return publishStatus()
+    }
+
+    private func clearResult() {
+        transcript = nil
+        delivery = nil
+        message = nil
+        transition(to: .ready, expiresIn: .seconds(300))
+    }
+
+    private func publishStatus() -> Bool {
+        guard let transport, isActive else { return false }
         do {
             try transport.publish(.init(
-                session: session, updated: .now, phase: phase, text: transcript, message: message
+                ticket: ticket, updated: .now, phase: phase, delivery: delivery, message: message
             ))
             return true
         } catch {
             end(message: "Could not communicate with the keyboard.")
             return false
         }
+    }
+
+    private func transition(to phase: KeyboardSession.Phase, expiresIn duration: Duration) {
+        self.phase = phase
+        ticket = UUID()
+        deadline = ContinuousClock.now.advanced(by: duration)
     }
 }

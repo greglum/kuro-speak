@@ -2,21 +2,30 @@ import Foundation
 
 struct KeyboardSession {
     enum Phase: String, Codable {
-        case ready, recording, processing, result, failed
+        case ready, recording, processing, result, delivering, recovery, failed
+    }
+
+    struct Delivery: Codable {
+        var claim: UUID
+        var text: String
+        var expiresAt: Date
     }
 
     struct Status: Codable {
-        var session: UUID
+        var ticket: UUID
         var updated: Date
         var phase: Phase
-        var text: String?
+        var delivery: Delivery?
         var message: String?
     }
 
     struct Command: Codable {
-        enum Action: String, Codable { case start, stop, discard }
-        var session: UUID
-        var id = UUID()
+        enum Action: Codable {
+            case start, stop
+            case insert(UUID)
+            case completeInsertion(UUID)
+        }
+        var ticket: UUID
         var action: Action
     }
 
@@ -31,7 +40,7 @@ struct KeyboardSession {
 
     func status() -> Status? {
         guard let status = read(Status.self, "session.json"),
-              Date.now.timeIntervalSince(status.updated) < 3 else { return nil }
+              (0..<3).contains(Date.now.timeIntervalSince(status.updated)) else { return nil }
         return status
     }
 
@@ -45,6 +54,7 @@ struct KeyboardSession {
 
     func clear() {
         try? FileManager.default.removeItem(at: container.appendingPathComponent("session.json"))
+        try? FileManager.default.removeItem(at: container.appendingPathComponent("command.json"))
     }
 
     private func read<T: Decodable>(_ type: T.Type, _ name: String) -> T? {

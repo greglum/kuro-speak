@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import AVFoundation
+import Carbon
 import SwiftUI
 
 @main
@@ -13,7 +14,7 @@ struct PromptDictationMac: App {
             Text("⌃⌥Space to start or stop")
             if let result = dictation.pendingText {
                 Button("Copy Transcript") { dictation.copy(result) }
-                Button("Discard Transcript") { dictation.pendingText = nil }
+                Button("Discard Transcript") { dictation.discard() }
             }
             if !dictation.accessibilityEnabled {
                 Button("Enable Insertion in Other Apps") { dictation.requestAccessibility() }
@@ -40,7 +41,7 @@ final class MacDictation {
     private var prepared = false
 
     private(set) var status = "Ready"
-    var pendingText: String?
+    private(set) var pendingText: String?
     var isRecording: Bool { phase == .recording }
     var accessibilityEnabled: Bool { AXIsProcessTrusted() }
     var symbol: String {
@@ -66,8 +67,19 @@ final class MacDictation {
     }
 
     func copy(_ text: String) {
-        if putOnClipboard(text) { pendingText = nil }
-        else { status = "Could not copy the transcript." }
+        let clipboard = NSPasteboard.general
+        clipboard.prepareForNewContents(with: .currentHostOnly)
+        if clipboard.setString(text, forType: .string) {
+            pendingText = nil
+            status = "Transcript copied"
+        } else {
+            status = "Could not copy the transcript."
+        }
+    }
+
+    func discard() {
+        pendingText = nil
+        status = "Ready"
     }
 
     func cancel() {
@@ -144,57 +156,112 @@ final class MacDictation {
         }
         do {
             let text = try await LocalSpeech.transcribe(url)
-            if let destination, destination.isStillFocused, paste(text) {
+            switch destination?.insert(text) ?? .manualCopy {
+            case .inserted:
                 status = "Transcript inserted"
-            } else {
+            case .pasteRequested:
+                status = "Paste requested. Transcript is on the clipboard."
+            case .clipboardOnly:
+                pendingText = text
+                status = "Destination changed. Transcript is on this Mac’s clipboard."
+            case .manualCopy:
                 pendingText = text
                 status = "Transcript ready to copy"
+            case .unconfirmed:
+                pendingText = text
+                status = "Check the destination before copying the transcript."
             }
         } catch {
             status = error.localizedDescription
         }
     }
-
-    private func paste(_ text: String) -> Bool {
-        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: true),
-              let up = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: false),
-              putOnClipboard(text) else { return false }
-        down.flags = .maskCommand
-        up.flags = .maskCommand
-        down.post(tap: .cghidEventTap)
-        up.post(tap: .cghidEventTap)
-        return true
-    }
-
-    private func putOnClipboard(_ text: String) -> Bool {
-        let clipboard = NSPasteboard.general
-        clipboard.clearContents()
-        return clipboard.setString(text, forType: .string)
-    }
 }
 
 @MainActor
 private struct InsertionTarget {
+    enum Outcome { case inserted, pasteRequested, clipboardOnly, manualCopy, unconfirmed }
+
     let pid: pid_t
+    let window: AXUIElement?
     let field: AXUIElement
-    let selection: CFTypeRef
+    let selection: NSRange
+    let clipboardChangeCount: Int
 
     static func current() -> Self? {
         guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication else { return nil }
         let root = AXUIElementCreateApplication(app.processIdentifier)
-        guard let value = read(root, kAXFocusedUIElementAttribute),
-              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-        let field = value as! AXUIElement
-        guard let role = read(field, kAXRoleAttribute) as? String,
+        guard let field = readElement(root, kAXFocusedUIElementAttribute),
+              let role = read(field, kAXRoleAttribute) as? String,
               [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role),
               (read(field, kAXSubroleAttribute) as? String) != kAXSecureTextFieldSubrole,
-              let selection = read(field, kAXSelectedTextRangeAttribute) else { return nil }
-        return Self(pid: app.processIdentifier, field: field, selection: selection)
+              let selection = selectedRange(of: field) else { return nil }
+        return Self(
+            pid: app.processIdentifier, window: readElement(root, kAXFocusedWindowAttribute),
+            field: field, selection: selection,
+            clipboardChangeCount: NSPasteboard.general.changeCount
+        )
     }
 
-    var isStillFocused: Bool {
-        guard let current = Self.current() else { return false }
-        return pid == current.pid && CFEqual(field, current.field) && CFEqual(selection, current.selection)
+    func insert(_ text: String) -> Outcome {
+        guard isStillFocused else { return .manualCopy }
+
+        let selectedText = kAXSelectedTextAttribute as CFString
+        var canSet: DarwinBoolean = false
+        if AXUIElementIsAttributeSettable(field, selectedText, &canSet) == .success, canSet.boolValue {
+            guard isStillFocused else { return .manualCopy }
+            switch AXUIElementSetAttributeValue(field, selectedText, text as CFString) {
+            case .success: return .inserted
+            case .attributeUnsupported, .notImplemented: break
+            // An IPC error does not establish that the destination left the field untouched.
+            default: return .unconfirmed
+            }
+        }
+
+        let clipboard = NSPasteboard.general
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false),
+              isStillFocused, clipboard.changeCount == clipboardChangeCount else { return .manualCopy }
+        let count = clipboard.prepareForNewContents(with: .currentHostOnly)
+        guard clipboard.setString(text, forType: .string), clipboard.changeCount == count else {
+            return .manualCopy
+        }
+        let destinationMatches = isStillFocused
+        guard clipboard.changeCount == count else { return .manualCopy }
+        guard destinationMatches else { return .clipboardOnly }
+
+        down.flags = .maskCommand
+        up.flags = .maskCommand
+        down.postToPid(pid)
+        up.postToPid(pid)
+        return .pasteRequested
+    }
+
+    private var isStillFocused: Bool {
+        guard let current = Self.current(), pid == current.pid,
+              CFEqual(field, current.field), selection == current.selection else { return false }
+        switch (window, current.window) {
+        case let (original?, focused?): return CFEqual(original, focused)
+        case (nil, nil): return true
+        default: return false
+        }
+    }
+
+    private static func readElement(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
+        guard let value = read(element, attribute), CFGetTypeID(value) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        return (value as! AXUIElement)
+    }
+
+    private static func selectedRange(of field: AXUIElement) -> NSRange? {
+        guard let value = read(field, kAXSelectedTextRangeAttribute),
+              CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        let rangeValue = value as! AXValue
+        var range = CFRange()
+        guard AXValueGetValue(rangeValue, .cfRange, &range), range.location >= 0, range.length >= 0 else {
+            return nil
+        }
+        return NSRange(location: range.location, length: range.length)
     }
 
     private static func read(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {

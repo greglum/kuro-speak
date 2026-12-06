@@ -34,12 +34,14 @@ struct PromptDictationMobile: App {
                                 Button("Finish Recording", systemImage: "stop.circle") { dictation.stop() }
                             case .processing:
                                 ProgressView("Transcribing…")
-                            case .result:
+                            case .result, .recovery:
                                 if let transcript = dictation.transcript {
                                     Text(transcript).textSelection(.enabled)
                                     Button("Copy Transcript") { dictation.copy() }
                                     Button("Discard Transcript", role: .destructive) { dictation.discard() }
                                 }
+                            case .delivering:
+                                ProgressView("Finishing keyboard insertion…")
                             }
                         }
                     }
@@ -56,6 +58,9 @@ struct PromptDictationMobile: App {
                 guard event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ==
                     AVAudioSession.InterruptionType.began.rawValue else { return }
                 dictation.end(message: "The microphone was interrupted. Start a new session when ready.")
+            }
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification)) { _ in
+                dictation.mediaServicesReset()
             }
         }
     }

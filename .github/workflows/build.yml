@@ -24,3 +24,5 @@ jobs:
         run: xcodebuild -scheme PromptDictationMac -destination 'generic/platform=macOS' -quiet build CODE_SIGNING_ALLOWED=NO
       - name: Build iOS app and keyboard
         run: xcodebuild -scheme PromptDictationMobile -destination 'generic/platform=iOS Simulator' -quiet build CODE_SIGNING_ALLOWED=NO
+      - name: Compile for physical iOS devices
+        run: xcodebuild -scheme PromptDictationMobile -destination 'generic/platform=iOS' -quiet build CODE_SIGNING_ALLOWED=NO
