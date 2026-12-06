@@ -4,6 +4,7 @@ import SwiftUI
 @main
 struct PromptDictationMobile: App {
     @State private var dictation = MobileDictation()
+    @Environment(\.openURL) private var openURL
 
     @ViewBuilder private var transcriptActions: some View {
         if let transcript = dictation.transcript {
@@ -52,6 +53,7 @@ struct PromptDictationMobile: App {
                                 Button("Cancel Recording", role: .destructive) { dictation.cancelRecording() }
                             case .processing:
                                 ProgressView("Transcribing…")
+                                Button("Cancel Transcription", role: .destructive) { dictation.cancelTranscription() }
                             case .result, .recovery:
                                 transcriptActions
                             case .delivering:
@@ -60,8 +62,14 @@ struct PromptDictationMobile: App {
                         }
                     }
 
-                    if !dictation.isActive, dictation.transcript != nil {
-                        Section("Recovered transcript") { transcriptActions }
+                    if !dictation.isActive, dictation.isFinishingTranscription || dictation.transcript != nil {
+                        Section("Recovered transcript") {
+                            if dictation.isFinishingTranscription {
+                                ProgressView("Finishing transcription…")
+                                Button("Cancel", role: .destructive) { dictation.cancelTranscription() }
+                            }
+                            transcriptActions
+                        }
                     }
 
                     Section("Keyboard setup for other apps") {
@@ -76,6 +84,10 @@ struct PromptDictationMobile: App {
                             Text("Tap Kuro Speak in the keyboard list and turn on Allow Full Access to connect the keyboard to this app.")
                         }
                         .accessibilityElement(children: .combine)
+
+                        Button("Open Settings") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                        }
 
                         Text("English dictation stays on this device, with no saved history. The first session may download Apple’s speech model.")
                     }

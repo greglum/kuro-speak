@@ -33,6 +33,7 @@ enum LocalSpeech {
     }
 
     static func transcribe(_ url: URL) async throws -> String {
+        try Task.checkCancellation()
         let audio = try AVAudioFile(forReading: url)
         guard audio.length > 0 else { throw DictationError.emptyRecording }
         let transcriber = try transcriber()
@@ -41,9 +42,11 @@ enum LocalSpeech {
         defer { collector.cancel() }
         return try await withTaskCancellationHandler {
             do {
+                try Task.checkCancellation()
                 guard let lastSample = try await analyzer.analyzeSequence(from: audio) else {
                     throw DictationError.emptyRecording
                 }
+                try Task.checkCancellation()
                 try await analyzer.finalizeAndFinish(through: lastSample)
                 let text = try await collector.value
                 try Task.checkCancellation()
@@ -56,6 +59,7 @@ enum LocalSpeech {
             }
         } onCancel: {
             collector.cancel()
+            Task { await analyzer.cancelAndFinishNow() }
         }
     }
 
