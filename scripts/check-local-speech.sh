@@ -13,6 +13,15 @@ if awk '/^\/\/ closure #/,/^} \/\/ end sil function/' "$scratch/local.sil" | gre
 fi
 echo "Audio tap isolation check passed"
 xcrun swiftc -swift-version 6 \
-    "$project_dir/Shared/LocalDictation.swift" "$project_dir/scripts/CheckLocalSpeech.swift" \
+    "$project_dir/Shared/LocalDictation.swift" \
+    "$project_dir/Shared/KeyboardSession.swift" \
+    "$project_dir/scripts/CheckLocalSpeech.swift" \
     -o "$scratch/transcribe"
-"$scratch/transcribe" "$scratch/fixture.aiff" "$scratch"
+set +e
+/usr/bin/perl -e 'alarm 120; exec @ARGV' "$scratch/transcribe" "$scratch/fixture.aiff" "$scratch"
+rc=$?
+set -e
+if [ "$rc" -eq 142 ]; then
+    echo "Local speech fixture timed out after 120s" >&2
+fi
+exit "$rc"

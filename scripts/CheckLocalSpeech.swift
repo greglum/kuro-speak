@@ -8,6 +8,7 @@ struct CheckLocalSpeech {
     static func main() async throws {
         let temp = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
         try checkRecordingCleanup(in: temp)
+        try checkKeyboardSession(in: temp)
         try await LocalSpeech.prepare()
         try await checkEmptyAndSilentRecordings(in: temp)
         let audio = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -37,6 +38,70 @@ struct CheckLocalSpeech {
             throw CocoaError(.fileWriteUnknown)
         }
         print("Recording cleanup fixture passed")
+    }
+
+    private static func checkKeyboardSession(in temp: URL) throws {
+        let directory = temp.appendingPathComponent("keyboard-session-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        let session = KeyboardSession(container: directory)
+        let sessionFile = directory.appendingPathComponent("session.json")
+
+        let ready = KeyboardSession.Status(
+            ticket: UUID(), updated: 100.0, phase: .ready, delivery: nil, message: nil
+        )
+        try session.publish(ready)
+        guard session.status(now: 100.5)?.ticket == ready.ticket else {
+            throw SessionFixtureError(message: "Fresh status was not returned")
+        }
+        guard session.status(now: 103.5) == nil else {
+            throw SessionFixtureError(message: "Stale status without delivery was returned")
+        }
+
+        let live = KeyboardSession.Status(
+            ticket: UUID(), updated: KeyboardSession.monotonicNow(), phase: .ready, delivery: nil, message: nil
+        )
+        try session.publish(live)
+        guard session.status()?.ticket == live.ticket else {
+            throw SessionFixtureError(message: "Live monotonic status() failed")
+        }
+
+        let claim = UUID()
+        let delivery = KeyboardSession.Delivery(claim: claim, expiresAt: 102.0)
+        let delivering = KeyboardSession.Status(
+            ticket: UUID(), updated: 100.0, phase: .delivering, delivery: delivery, message: nil
+        )
+        let deliveryFile = directory.appendingPathComponent("delivery-\(claim.uuidString).json")
+        try session.writeDelivery("draft", for: claim)
+        try session.publish(delivering)
+        guard session.status(now: 103.5) == nil, FileManager.default.fileExists(atPath: deliveryFile.path) else {
+            throw SessionFixtureError(message: "Borderline stale delivery should remain until 5s")
+        }
+        guard session.status(now: 105.5) == nil,
+              !FileManager.default.fileExists(atPath: deliveryFile.path),
+              FileManager.default.fileExists(atPath: sessionFile.path) else {
+            throw SessionFixtureError(message: "Expired delivery past 5s should delete payload without deleting session.json")
+        }
+
+        try session.writeDelivery("draft", for: claim)
+        try session.publish(delivering)
+        guard session.status(now: 99.0) == nil,
+              !FileManager.default.fileExists(atPath: deliveryFile.path),
+              FileManager.default.fileExists(atPath: sessionFile.path) else {
+            throw SessionFixtureError(message: "Negative-age delivery should delete payload without deleting session.json")
+        }
+
+        try session.writeDelivery("draft", for: claim)
+        guard session.takeDelivery(for: claim) == "draft",
+              session.takeDelivery(for: claim) == nil,
+              !FileManager.default.fileExists(atPath: deliveryFile.path) else {
+            throw SessionFixtureError(message: "takeDelivery did not consume payload once")
+        }
+        print("Keyboard session fixture passed")
+    }
+
+    private struct SessionFixtureError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
     }
 
     private static func checkEmptyAndSilentRecordings(in temp: URL) async throws {

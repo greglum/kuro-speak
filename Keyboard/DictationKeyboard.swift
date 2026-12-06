@@ -11,6 +11,7 @@ final class DictationKeyboard: UIInputViewController {
     }
 
     private let transport = KeyboardSession()
+    private let controlsStack = UIStackView()
     private let statusLabel = UILabel()
     private let dictateButton = UIButton(type: .system)
     private let cancelButton = UIButton(type: .system)
@@ -23,6 +24,13 @@ final class DictationKeyboard: UIInputViewController {
     private var requested: (ticket: UUID, until: ContinuousClock.Instant)?
     private var pendingInsertion: InsertionRequest?
     private var isVisible = false
+    private var globeButton: UIButton?
+    private var symbolsButton: UIButton?
+    private var shiftButton: UIButton?
+    private var deleteRepeatTask: Task<Void, Never>?
+    private var didRepeatDelete = false
+    private var lastAnnouncement: String?
+    private var rowHeightConstraints: [NSLayoutConstraint] = []
     private var completedInsertion: (claim: UUID, until: ContinuousClock.Instant)?
     private var sendError: (ticket: UUID, control: Control, until: ContinuousClock.Instant)?
 
@@ -37,27 +45,27 @@ final class DictationKeyboard: UIInputViewController {
             layout.topAnchor.constraint(equalTo: view.topAnchor, constant: 5),
             layout.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
             layout.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -4),
-            layout.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor, constant: -5)
+            layout.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -5)
         ])
-        let height = view.heightAnchor.constraint(equalToConstant: 248)
-        height.priority = .defaultHigh
-        height.isActive = true
 
         statusLabel.font = .preferredFont(forTextStyle: .footnote)
         statusLabel.adjustsFontForContentSizeCategory = true
         statusLabel.textColor = .secondaryLabel
-        statusLabel.numberOfLines = 2
         dictateButton.configuration = .filled()
         cancelButton.configuration = .tinted()
         cancelButton.configuration?.title = "Cancel"
         cancelButton.accessibilityLabel = "Cancel recording"
         configure(dictateButton, for: .dictate)
         configure(cancelButton, for: .cancel)
-        let controls = UIStackView(arrangedSubviews: [statusLabel, cancelButton, dictateButton])
-        controls.spacing = 8
-        controls.alignment = .center
-        layout.addArrangedSubview(controls)
-        controls.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        let actions = UIStackView(arrangedSubviews: [cancelButton, dictateButton])
+        actions.spacing = 8
+        actions.alignment = .center
+        controlsStack.addArrangedSubview(statusLabel)
+        controlsStack.addArrangedSubview(actions)
+        controlsStack.spacing = 8
+        updateAdaptiveLayout()
+        layout.addArrangedSubview(controlsStack)
+        controlsStack.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
 
         for (letters, alternates) in [
             ("qwertyuiop", "1234567890"), ("asdfghjkl", "@#$%&-+()"), ("zxcvbnm", "!?'\"/:;")
@@ -69,37 +77,65 @@ final class DictationKeyboard: UIInputViewController {
                 return button
             }
             if letters == "zxcvbnm" {
-                let shiftKey = key("⇧") { [weak self] in
+                let shiftKey = key("⇧", label: "Shift") { [weak self] in
                     guard let self else { return }
                     shift.toggle()
                     refreshKeys()
                 }
-                shiftKey.accessibilityLabel = "Shift"
+                shiftButton = shiftKey
                 buttons.insert(shiftKey, at: 0)
-                let deleteKey = key("⌫") { [weak self] in self?.textDocumentProxy.deleteBackward() }
-                deleteKey.accessibilityLabel = "Delete"
+                let deleteKey = key("⌫", label: "Delete") {}
+                configureDelete(deleteKey)
                 buttons.append(deleteKey)
             }
             addRow(buttons, to: layout)
         }
 
-        let globe = key("🌐") {}
-        globe.accessibilityLabel = "Switch keyboard"
+        let globe = key("🌐", label: "Switch keyboard") {}
+        globe.isHidden = !needsInputModeSwitchKey
         globe.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
-        let symbols = key("123") { [weak self] in
+        globeButton = globe
+        let symbols = key("123", label: "Toggle letters and numbers") { [weak self] in
             guard let self else { return }
             numbers.toggle()
             refreshKeys()
         }
-        symbols.accessibilityLabel = "Toggle letters and numbers"
-        addRow([
-            globe,
-            symbols,
-            key("Space") { [weak self] in self?.textDocumentProxy.insertText(" ") },
-            key(".") { [weak self] in self?.textDocumentProxy.insertText(".") },
-            key("Return") { [weak self] in self?.textDocumentProxy.insertText("\n") }
-        ], to: layout)
+        symbolsButton = symbols
+        let comma = key(",", label: "Comma") { [weak self] in self?.textDocumentProxy.insertText(",") }
+        let space = key("Space", label: "Space") { [weak self] in self?.textDocumentProxy.insertText(" ") }
+        let period = key(".", label: "Period") { [weak self] in self?.textDocumentProxy.insertText(".") }
+        let returnKey = key("Return", label: "Return") { [weak self] in self?.textDocumentProxy.insertText("\n") }
+        addRow([globe, symbols, comma, space, period, returnKey], distribution: .fill, to: layout)
+        space.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let bottomWidths = [
+            symbols.widthAnchor.constraint(greaterThanOrEqualToConstant: 40),
+            globe.widthAnchor.constraint(equalTo: symbols.widthAnchor),
+            comma.widthAnchor.constraint(equalTo: symbols.widthAnchor),
+            period.widthAnchor.constraint(equalTo: symbols.widthAnchor),
+            returnKey.widthAnchor.constraint(equalTo: symbols.widthAnchor, multiplier: 1.5),
+            space.widthAnchor.constraint(greaterThanOrEqualTo: symbols.widthAnchor, multiplier: 2.2)
+        ]
+        for constraint in bottomWidths { constraint.priority = .defaultHigh }
+        NSLayoutConstraint.activate(bottomWidths)
+        refreshKeys()
         refresh()
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        globeButton?.isHidden = !needsInputModeSwitchKey
+        updateAdaptiveLayout()
+    }
+
+    private func updateAdaptiveLayout() {
+        let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        controlsStack.axis = large ? .vertical : .horizontal
+        controlsStack.alignment = large ? .fill : .center
+        statusLabel.numberOfLines = large ? 0 : 2
+        let rowHeight: CGFloat = traitCollection.verticalSizeClass == .compact ? 36 : 43
+        for constraint in rowHeightConstraints {
+            constraint.constant = rowHeight
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -127,6 +163,8 @@ final class DictationKeyboard: UIInputViewController {
         isVisible = false
         poller?.cancel()
         poller = nil
+        stopDeleteRepeat()
+        lastAnnouncement = nil
         pressedTickets.removeAll()
         pendingInsertion = nil
         completedInsertion = nil
@@ -154,21 +192,57 @@ final class DictationKeyboard: UIInputViewController {
         button.addAction(UIAction { [weak self] _ in self?.perform(control) }, for: .touchUpInside)
     }
 
-    private func key(_ title: String, action: @escaping @MainActor () -> Void) -> UIButton {
+    private func key(_ title: String, label: String? = nil, action: @escaping @MainActor () -> Void) -> UIButton {
         let button = UIButton(type: .system)
         button.configuration = .gray()
         button.configuration?.contentInsets = .zero
         button.configuration?.title = title
+        if let label { button.accessibilityLabel = label }
+        button.accessibilityTraits.insert(.keyboardKey)
         button.addAction(UIAction { _ in action() }, for: .touchUpInside)
         return button
     }
 
-    private func addRow(_ buttons: [UIButton], to layout: UIStackView) {
+    private func configureDelete(_ button: UIButton) {
+        button.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            stopDeleteRepeat()
+            deleteRepeatTask = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+                while !Task.isCancelled {
+                    guard let self else { return }
+                    didRepeatDelete = true
+                    textDocumentProxy.deleteBackward()
+                    do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+                }
+            }
+        }, for: .touchDown)
+        button.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            let shouldDelete = !didRepeatDelete
+            stopDeleteRepeat()
+            if shouldDelete { textDocumentProxy.deleteBackward() }
+        }, for: .touchUpInside)
+        button.addAction(UIAction { [weak self] _ in
+            self?.stopDeleteRepeat()
+        }, for: [.touchDragExit, .touchUpOutside, .touchCancel])
+    }
+
+    private func stopDeleteRepeat() {
+        deleteRepeatTask?.cancel()
+        deleteRepeatTask = nil
+        didRepeatDelete = false
+    }
+
+    private func addRow(_ buttons: [UIButton], distribution: UIStackView.Distribution = .fillEqually, to layout: UIStackView) {
         let row = UIStackView(arrangedSubviews: buttons)
-        row.distribution = .fillEqually
+        row.distribution = distribution
         row.spacing = 4
         layout.addArrangedSubview(row)
-        row.heightAnchor.constraint(equalToConstant: 43).isActive = true
+        let height = row.heightAnchor.constraint(equalToConstant: 43)
+        height.priority = .defaultHigh
+        height.isActive = true
+        rowHeightConstraints.append(height)
     }
 
     private func type(_ letter: String, alternate: String) {
@@ -183,22 +257,27 @@ final class DictationKeyboard: UIInputViewController {
         for (button, letter, alternate) in keys {
             button.configuration?.title = numbers ? alternate : shift ? letter.uppercased() : letter
         }
+        symbolsButton?.configuration?.title = numbers ? "ABC" : "123"
+        let shiftActive = !numbers && shift
+        shiftButton?.isEnabled = !numbers
+        shiftButton?.accessibilityValue = shiftActive ? "on" : "off"
+        if shiftActive {
+            shiftButton?.accessibilityTraits.insert(.selected)
+        } else {
+            shiftButton?.accessibilityTraits.remove(.selected)
+        }
     }
 
     private func refresh() {
         displayedTicket = nil
-        guard hasFullAccess else {
+        guard hasFullAccess, let transport, let status = transport.status() else {
             sendError = nil
             completedInsertion = nil
             pendingInsertion = nil
-            show("Allow Full Access in Settings to connect.", button: "Dictate", enabled: false)
-            return
-        }
-        guard let transport, let status = transport.status() else {
-            sendError = nil
-            completedInsertion = nil
-            pendingInsertion = nil
-            show("Start a keyboard session in Kuro Speak.", button: "Dictate", enabled: false)
+            let prompt = hasFullAccess
+                ? "Start a keyboard session in Kuro Speak."
+                : "Allow Full Access in Settings to connect."
+            show(prompt, button: "Dictate", enabled: false)
             return
         }
         if let sendError, sendError.ticket == status.ticket, ContinuousClock.now < sendError.until {
@@ -215,12 +294,14 @@ final class DictationKeyboard: UIInputViewController {
                       delivery.claim == pending.claim, KeyboardSession.monotonicNow() < delivery.expiresAt {
                 pendingInsertion = nil
                 requested = nil
-                completedInsertion = (delivery.claim, ContinuousClock.now.advanced(by: .seconds(2)))
-                textDocumentProxy.insertText(delivery.text)
-                // A lost completion still expires on the host.
-                try? transport.send(.init(ticket: status.ticket, action: .completeInsertion(delivery.claim)))
-                show("Transcript inserted", button: "Wait", enabled: false)
-                return
+                if let text = transport.takeDelivery(for: delivery.claim) {
+                    completedInsertion = (delivery.claim, ContinuousClock.now.advanced(by: .seconds(2)))
+                    textDocumentProxy.insertText(text)
+                    // A lost completion still expires on the host.
+                    try? transport.send(.init(ticket: status.ticket, action: .completeInsertion(delivery.claim)))
+                    show("Transcript inserted", button: "Wait", enabled: false)
+                    return
+                }
             } else if status.ticket == pending.resultTicket {
                 show("Waiting for Kuro Speak…", button: "Wait", enabled: false)
                 return
@@ -234,6 +315,9 @@ final class DictationKeyboard: UIInputViewController {
         }
         requested = nil
         displayedTicket = status.ticket
+        if status.phase != .ready, status.phase != .delivering {
+            completedInsertion = nil
+        }
         switch status.phase {
         case .ready:
             if status.message == nil, let completed = completedInsertion, ContinuousClock.now < completed.until {
@@ -242,15 +326,9 @@ final class DictationKeyboard: UIInputViewController {
                 completedInsertion = nil
                 show(status.message ?? "Microphone session active", button: "Dictate", symbol: "mic.fill")
             }
-        case .recording:
-            completedInsertion = nil
-            show("Recording…", button: "Finish", symbol: "stop.fill", canCancel: true)
-        case .processing:
-            completedInsertion = nil
-            show("Transcribing…", button: "Wait", enabled: false)
-        case .result:
-            completedInsertion = nil
-            show("Transcript ready", button: "Insert")
+        case .recording: show("Recording…", button: "Finish", symbol: "stop.fill", canCancel: true)
+        case .processing: show("Transcribing…", button: "Wait", enabled: false)
+        case .result: show("Transcript ready", button: "Insert")
         case .delivering:
             if status.delivery?.claim == completedInsertion?.claim {
                 show("Transcript inserted", button: "Wait", enabled: false)
@@ -258,12 +336,8 @@ final class DictationKeyboard: UIInputViewController {
                 completedInsertion = nil
                 show("Finishing keyboard insertion…", button: "Wait", enabled: false)
             }
-        case .recovery:
-            completedInsertion = nil
-            show("Check the draft. Open Kuro Speak to recover the transcript.", button: "Insert", enabled: false)
-        case .failed:
-            completedInsertion = nil
-            show(status.message ?? "Transcription failed.", button: "Retry")
+        case .recovery: show("Check the draft. Open Kuro Speak to recover the transcript.", button: "Insert", enabled: false)
+        case .failed: show(status.message ?? "Transcription failed.", button: "Retry")
         }
     }
 
@@ -308,5 +382,11 @@ final class DictationKeyboard: UIInputViewController {
         dictateButton.configuration?.imagePadding = 6
         dictateButton.isEnabled = enabled
         cancelButton.isHidden = !canCancel
+        if isVisible, text != lastAnnouncement, text != "Waiting for Kuro Speak…" {
+            lastAnnouncement = text
+            if UIAccessibility.isVoiceOverRunning {
+                UIAccessibility.post(notification: .announcement, argument: text)
+            }
+        }
     }
 }

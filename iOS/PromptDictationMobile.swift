@@ -82,7 +82,7 @@ struct PromptDictationMobile: App {
                 }
                 .navigationTitle("Kuro Speak")
             }
-            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { event in
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification).receive(on: DispatchQueue.main)) { event in
                 guard event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ==
                     AVAudioSession.InterruptionType.began.rawValue else { return }
                 dictation.end(
@@ -90,7 +90,7 @@ struct PromptDictationMobile: App {
                     preserveTranscript: true
                 )
             }
-            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { event in
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: DispatchQueue.main)) { event in
                 guard let raw = event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                       AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
                 dictation.end(
@@ -98,7 +98,7 @@ struct PromptDictationMobile: App {
                     preserveTranscript: true
                 )
             }
-            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification)) { _ in
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification).receive(on: DispatchQueue.main)) { _ in
                 dictation.mediaServicesReset()
             }
         }
