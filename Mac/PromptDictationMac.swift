@@ -33,8 +33,11 @@ struct PromptDictationMac: App {
                 Button("Cancel Recording") { dictation.cancel() }
             }
             Divider()
-            Button("Quit") { NSApplication.shared.terminate(nil) }
-                .keyboardShortcut("q")
+            Button("Quit") {
+                dictation.cleanupForTermination()
+                NSApplication.shared.terminate(nil)
+            }
+            .keyboardShortcut("q")
         }
     }
 }
@@ -43,34 +46,53 @@ struct PromptDictationMac: App {
 @Observable
 final class MacDictation {
     enum Trigger { case shortcut, menu }
-    private enum Phase: Equatable { case idle, preparing(UUID), recording, processing }
+    private enum Phase: Equatable { case idle, preparing(UUID), recording, processing(UUID) }
     private var phase = Phase.idle
     private let microphone = DictationMicrophone()
     private var hotKey: DictationHotKey?
     private var destination: InsertionTarget?
     private var preparation: Task<Void, Never>?
     private var limit: Task<Void, Never>?
+    private var processing: Task<Void, Never>?
+    private var processingURL: URL?
+    private var accessibilityRefresh: Task<Void, Never>?
+    private var observers: [(NotificationCenter, any NSObjectProtocol)] = []
     private var prepared = false
 
     private(set) var status = "Ready"
     private(set) var pendingText: String?
     private(set) var shortcutError: String?
+    private(set) var accessibilityEnabled = AXIsProcessTrusted()
     var canStart: Bool { phase == .idle && pendingText == nil }
     var isRecording: Bool { phase == .recording }
     var canCancel: Bool {
         if case .preparing = phase { return true }
         return isRecording
     }
-    var accessibilityEnabled: Bool { AXIsProcessTrusted() }
     var symbol: String {
         switch phase {
-        case .idle: "mic"
+        case .idle: pendingText == nil ? "mic" : "doc.on.clipboard"
         case .preparing, .processing: "ellipsis.bubble"
         case .recording: "mic.fill"
         }
     }
 
     init() {
+        microphone.onInterruption = { [weak self] in self?.handleMicrophoneInterruption() }
+        let app = NotificationCenter.default
+        let workspace = NSWorkspace.shared.notificationCenter
+        let distributed = DistributedNotificationCenter.default()
+        observers = [
+            (app, app.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.cleanupForTermination() }
+            }),
+            (workspace, workspace.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshAccessibility() }
+            }),
+            (distributed, distributed.addObserver(forName: .init("com.apple.accessibility.api"), object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.scheduleAccessibilityRefresh() }
+            }),
+        ]
         do {
             hotKey = try DictationHotKey { [weak self] in self?.toggle(from: .shortcut) }
         } catch {
@@ -78,10 +100,29 @@ final class MacDictation {
         }
     }
 
+    isolated deinit {
+        accessibilityRefresh?.cancel()
+        for (center, token) in observers { center.removeObserver(token) }
+    }
+
     func requestAccessibility() {
         // The Objective-C SDK imports this constant as a mutable global.
         let prompt = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         AXIsProcessTrustedWithOptions(prompt)
+        refreshAccessibility()
+    }
+
+    private func refreshAccessibility() { accessibilityEnabled = AXIsProcessTrusted() }
+
+    private func scheduleAccessibilityRefresh() {
+        accessibilityRefresh?.cancel()
+        accessibilityRefresh = Task { [weak self] in
+            // The trust check can lag behind the distributed notification.
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled else { return }
+            self?.refreshAccessibility()
+            self?.accessibilityRefresh = nil
+        }
     }
 
     func copy(_ text: String) {
@@ -101,20 +142,42 @@ final class MacDictation {
     }
 
     func cancel() {
+        resetSession()
+        status = "Recording canceled"
+    }
+
+    func cleanupForTermination() {
+        accessibilityRefresh?.cancel()
+        accessibilityRefresh = nil
+        resetSession()
+    }
+
+    private func resetSession() {
         preparation?.cancel()
         preparation = nil
         limit?.cancel()
         limit = nil
+        processing?.cancel()
+        processing = nil
         microphone.deactivate()
+        if let processingURL { try? FileManager.default.removeItem(at: processingURL) }
+        processingURL = nil
         destination = nil
         phase = .idle
-        status = "Recording canceled"
+    }
+
+    private func handleMicrophoneInterruption() {
+        guard phase == .recording else { return }
+        cancel()
+        status = DictationError.microphoneInterrupted.localizedDescription
     }
 
     func toggle(from trigger: Trigger) {
+        refreshAccessibility()
         switch phase {
         case .idle:
             guard canStart else {
+                if trigger == .shortcut { NSSound.beep() }
                 status = "Copy or discard the previous transcript in the menu."
                 return
             }
@@ -149,8 +212,8 @@ final class MacDictation {
             phase = .recording
             status = "Recording"
             limit = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(180)) }
-                catch { return }
+                try? await Task.sleep(for: .seconds(180))
+                guard !Task.isCancelled else { return }
                 self?.finish()
             }
         } catch {
@@ -161,28 +224,37 @@ final class MacDictation {
     }
 
     private func finish() {
+        guard phase == .recording else { return }
         limit?.cancel()
         limit = nil
-        phase = .processing
+        let attempt = UUID()
+        phase = .processing(attempt)
         status = "Transcribing…"
         do {
             let url = try microphone.finish()
             microphone.deactivate()
-            Task { await deliver(url) }
+            processingURL = url
+            processing = Task { await deliver(url, attempt: attempt) }
         } catch {
             cancel()
             status = error.localizedDescription
         }
     }
 
-    private func deliver(_ url: URL) async {
+    private func deliver(_ url: URL, attempt: UUID) async {
         defer {
             try? FileManager.default.removeItem(at: url)
-            phase = .idle
-            destination = nil
+            if phase == .processing(attempt) {
+                processing = nil
+                processingURL = nil
+                destination = nil
+                phase = .idle
+            }
         }
+        guard phase == .processing(attempt), !Task.isCancelled else { return }
         do {
             let text = try await LocalSpeech.transcribe(url)
+            guard phase == .processing(attempt), !Task.isCancelled else { return }
             switch destination?.insert(text) ?? .manualCopy {
             case .inserted:
                 status = "Transcript inserted"
@@ -199,6 +271,7 @@ final class MacDictation {
                 status = "Check the destination before copying the transcript."
             }
         } catch {
+            guard phase == .processing(attempt), !Task.isCancelled else { return }
             status = error.localizedDescription
         }
     }
@@ -245,8 +318,10 @@ private struct InsertionTarget {
         }
 
         let clipboard = NSPasteboard.general
-        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
-              let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false),
+        guard let source = CGEventSource(stateID: .privateState),
+              let pasteKey = Self.pasteKeyCode(),
+              let down = CGEvent(keyboardEventSource: source, virtualKey: pasteKey, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: pasteKey, keyDown: false),
               isStillFocused, clipboard.changeCount == clipboardChangeCount else { return .manualCopy }
         let count = clipboard.prepareForNewContents(with: .currentHostOnly)
         guard clipboard.setString(text, forType: .string), clipboard.changeCount == count else {
@@ -261,6 +336,29 @@ private struct InsertionTarget {
         down.postToPid(pid)
         up.postToPid(pid)
         return .pasteRequested
+    }
+
+    private static func pasteKeyCode() -> CGKeyCode? {
+        guard let inputSource = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let property = TISGetInputSourceProperty(inputSource, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        let data = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue()
+        return withExtendedLifetime(inputSource) {
+            guard let bytes = CFDataGetBytePtr(data) else { return nil }
+            let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
+            for key in UInt16(0)..<128 {
+                var deadKeyState: UInt32 = 0
+                var length = 0
+                var character: UniChar = 0
+                let result = UCKeyTranslate(
+                    layout, key, UInt16(kUCKeyActionDown), UInt32(cmdKey >> 8), UInt32(LMGetKbdType()),
+                    UInt32(kUCKeyTranslateNoDeadKeysMask), &deadKeyState, 1, &length, &character
+                )
+                if result == noErr, length == 1, character == UInt8(ascii: "v") || character == UInt8(ascii: "V") {
+                    return key
+                }
+            }
+            return nil
+        }
     }
 
     private var isStillFocused: Bool {

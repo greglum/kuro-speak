@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 struct KeyboardSession {
@@ -8,12 +9,12 @@ struct KeyboardSession {
     struct Delivery: Codable {
         var claim: UUID
         var text: String
-        var expiresAt: Date
+        var expiresAt: Double
     }
 
     struct Status: Codable {
         var ticket: UUID
-        var updated: Date
+        var updated: Double
         var phase: Phase
         var delivery: Delivery?
         var message: String?
@@ -31,6 +32,10 @@ struct KeyboardSession {
 
     private let container: URL
 
+    static func monotonicNow() -> Double { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000 }
+
+    init(container: URL) { self.container = container }
+
     init?() {
         guard let url = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: "group.com.greglum.promptdictation"
@@ -38,10 +43,16 @@ struct KeyboardSession {
         container = url
     }
 
-    func status() -> Status? {
-        guard let status = read(Status.self, "session.json"),
-              (0..<3).contains(Date.now.timeIntervalSince(status.updated)) else { return nil }
-        return status
+    func status(now: Double? = nil) -> Status? {
+        guard let status = read(Status.self, "session.json") else { return nil }
+        let current = now ?? Self.monotonicNow()
+        let age = current - status.updated
+        if (0..<3).contains(age) { return status }
+        if status.delivery != nil && (age < 0 || age >= 5),
+           read(Status.self, "session.json")?.ticket == status.ticket {
+            try? FileManager.default.removeItem(at: container.appendingPathComponent("session.json"))
+        }
+        return nil
     }
 
     func publish(_ status: Status) throws {
