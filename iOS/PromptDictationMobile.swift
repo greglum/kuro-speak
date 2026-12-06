@@ -14,7 +14,7 @@ struct PromptDictationMobile: App {
                             ProgressView("Preparing on-device English dictation…")
                         } else if dictation.isActive {
                             Label("Session active", systemImage: "mic.fill")
-                            Text("Switch to Prompt Dictation in another app and tap the mic. The microphone stays active until the session ends.")
+                            Text("Switch to Kuro Speak in another app and tap the mic. The microphone stays active until the session ends.")
                             Button("End Keyboard Session", role: .destructive) { dictation.end() }
                         } else {
                             Button("Start Keyboard Session") { Task { await dictation.enable() } }
@@ -47,12 +47,12 @@ struct PromptDictationMobile: App {
                     }
 
                     Section("Keyboard setup") {
-                        Text("Go to Settings → General → Keyboard → Keyboards. Add Prompt Dictation, then turn on Allow Full Access so the keyboard can communicate with this app.")
+                        Text("Go to Settings → General → Keyboard → Keyboards. Add Kuro Speak, then turn on Allow Full Access so the keyboard can communicate with this app.")
                         Text("English speech is processed on this device. The first session may download Apple’s speech model.")
                             .foregroundStyle(.secondary)
                     }
                 }
-                .navigationTitle("Prompt Dictation")
+                .navigationTitle("Kuro Speak")
             }
             .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { event in
                 guard event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ==

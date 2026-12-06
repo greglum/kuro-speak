@@ -169,7 +169,7 @@ final class DictationKeyboard: UIInputViewController {
         }
         guard let transport, let status = transport.status() else {
             pendingInsertion = nil
-            show("Start a keyboard session in Prompt Dictation.", button: "Dictate", enabled: false)
+            show("Start a keyboard session in Kuro Speak.", button: "Dictate", enabled: false)
             return
         }
         if let pending = pendingInsertion {
@@ -185,14 +185,14 @@ final class DictationKeyboard: UIInputViewController {
                 show("Transcript inserted", button: "Wait", enabled: false)
                 return
             } else if status.ticket == pending.resultTicket {
-                show("Waiting for Prompt Dictation…", button: "Wait", enabled: false)
+                show("Waiting for Kuro Speak…", button: "Wait", enabled: false)
                 return
             } else {
                 pendingInsertion = nil
             }
         }
         if let requested, requested.ticket == status.ticket, ContinuousClock.now < requested.until {
-            show("Waiting for Prompt Dictation…", button: "Wait", enabled: false)
+            show("Waiting for Kuro Speak…", button: "Wait", enabled: false)
             return
         }
         requested = nil
@@ -203,7 +203,7 @@ final class DictationKeyboard: UIInputViewController {
         case .processing: show("Transcribing…", button: "Wait", enabled: false)
         case .result: show("Transcript ready", button: "Insert")
         case .delivering: show("Finishing keyboard insertion…", button: "Wait", enabled: false)
-        case .recovery: show("Check the draft. Open Prompt Dictation to recover the transcript.", button: "Insert", enabled: false)
+        case .recovery: show("Check the draft. Open Kuro Speak to recover the transcript.", button: "Insert", enabled: false)
         case .failed: show(status.message ?? "Transcription failed.", button: "Retry")
         }
     }
@@ -235,7 +235,7 @@ final class DictationKeyboard: UIInputViewController {
             requested = (status.ticket, ContinuousClock.now.advanced(by: .seconds(2)))
             refresh()
         } catch {
-            show("Could not connect to Prompt Dictation.", button: "Retry")
+            show("Could not connect to Kuro Speak.", button: "Retry")
         }
     }
 

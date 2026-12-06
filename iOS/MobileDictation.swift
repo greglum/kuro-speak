@@ -44,7 +44,7 @@ final class MobileDictation {
                 prepared = true
             }
             guard UIApplication.shared.applicationState != .background else {
-                end(message: "Open Prompt Dictation to start a keyboard session.")
+                end(message: "Open Kuro Speak to start a keyboard session.")
                 return
             }
             let audio = AVAudioSession.sharedInstance()

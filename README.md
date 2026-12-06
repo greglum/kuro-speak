@@ -1,6 +1,6 @@
-# Prompt Dictation
+# Kuro Speak
 
-English dictation for coding-agent prompts on Mac, with a keyboard for iPhone and iPad. The apps use Apple's on-device SpeechAnalyzer. The first run may download English speech assets.
+On-device English dictation for Mac, iPhone, and iPad. Speak into messages, documents, and other apps where you type. The apps use Apple's on-device SpeechAnalyzer. The first run may download English speech assets.
 
 ## Mac
 
@@ -8,7 +8,7 @@ Press Control–Option–Space to start, then press it again to finish. The menu
 
 ## iPhone and iPad
 
-In **Settings → General → Keyboard → Keyboards**, add Prompt Dictation and enable **Allow Full Access**. Open Prompt Dictation and choose **Start Keyboard Session**. Switch to a supported text field and choose Prompt Dictation using the globe key. Tap **Dictate**, **Finish**, then **Insert**. The keyboard works as a basic English keyboard between dictations.
+In **Settings → General → Keyboard → Keyboards**, add Kuro Speak and enable **Allow Full Access**. Open Kuro Speak and choose **Start Keyboard Session**. Switch to a supported text field and choose Kuro Speak using the globe key. Tap **Dictate**, **Finish**, then **Insert**. The keyboard works as a basic English keyboard between dictations.
 
 The app owns the microphone. iOS shows microphone use while the session is active. Use **End Keyboard Session** to release it immediately. Idle sessions end after five minutes. Calls and other audio interruptions can end the session. iOS uses the system keyboard for secure fields, and individual apps can disable third-party keyboards.
 

@@ -18,7 +18,7 @@ targets:
       - Shared/LocalDictation.swift
     settings:
       base:
-        PRODUCT_NAME: Prompt Dictation
+        PRODUCT_NAME: Kuro Speak
         PRODUCT_BUNDLE_IDENTIFIER: com.greglum.promptdictation.mac
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_NSMicrophoneUsageDescription: Record audio for on-device dictation.
@@ -39,7 +39,7 @@ targets:
     info:
       path: Configuration/Mobile.plist
       properties:
-        CFBundleDisplayName: Prompt Dictation
+        CFBundleDisplayName: Kuro Speak
         NSMicrophoneUsageDescription: Record audio for on-device dictation.
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
@@ -68,7 +68,7 @@ targets:
     info:
       path: Configuration/Keyboard.plist
       properties:
-        CFBundleDisplayName: Prompt Dictation
+        CFBundleDisplayName: Kuro Speak
         NSExtension:
           NSExtensionPointIdentifier: com.apple.keyboard-service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).DictationKeyboard

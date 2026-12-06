@@ -9,7 +9,7 @@ struct PromptDictationMac: App {
     @State private var dictation = MacDictation()
 
     var body: some Scene {
-        MenuBarExtra("Prompt Dictation", systemImage: dictation.symbol) {
+        MenuBarExtra("Kuro Speak", systemImage: dictation.symbol) {
             Text(dictation.status)
             Text("⌃⌥Space to start or stop")
             if let result = dictation.pendingText {
