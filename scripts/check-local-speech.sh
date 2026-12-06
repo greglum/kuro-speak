@@ -127,6 +127,10 @@ for target in ("Mobile", "Keyboard"):
     check_plist(Path(f"Configuration/{target}.entitlements"), {group_key: [group]})
     check_plist(Path(f"Configuration/{target}.plist"), version_values)
 
+check_project("targets/PromptDictationMac/settings/base/GENERATE_INFOPLIST_FILE", True)
+check_project("targets/PromptDictationKeyboard/settings/base/APPLICATION_EXTENSION_API_ONLY", True)
+check_project("targets/PromptDictationKeyboard/info/properties/NSExtension/NSExtensionAttributes/RequestsOpenAccess", True)
+
 prepare = ["prepareForNewContents", "(", "with", ":", ".", "currentHostOnly", ")"]
 writes = {"setString", "setData", "writeObjects"}
 for path in sorted(Path("Mac").rglob("*.swift")):
@@ -147,6 +151,40 @@ for path in sorted(Path("Mac").rglob("*.swift")):
         if token in writes and not prepared:
             line = source.count("\n", 0, matches[i].start()) + 1
             fail(path, line, f"NSPasteboard {token} requires prepareForNewContents(with: .currentHostOnly)")
+
+insertion_path = Path("Mac/InsertionTarget.swift")
+ins_source, _, ins_tokens = swift_tokens(insertion_path)
+if '"org.nspasteboard.TransientType"' not in ins_tokens:
+    fail(insertion_path, 1, 'automatic Mac pasteboard writes must mark "org.nspasteboard.TransientType"')
+
+for path in sorted(Path("iOS").rglob("*.swift")):
+    source, matches, tokens = swift_tokens(path)
+    if "UIPasteboard" not in tokens:
+        continue
+    if "localOnly" not in tokens:
+        fail(path, 1, "UIPasteboard writes must set .localOnly: true via setItems(_:options:)")
+    for i, token in enumerate(tokens[:-2]):
+        if token == "string" and tokens[i + 1] == "=" and i > 0 and tokens[i - 1] == ".":
+            line = source.count("\n", 0, matches[i].start()) + 1
+            fail(path, line, "UIPasteboard.string = syncs via Universal Clipboard; use setItems(..., options: [.localOnly: true])")
+
+forbidden_net = {"URLSession", "NWConnection", "CFNetwork", "Alamofire"}
+for rel_dir in ("Shared", "Mac", "iOS", "Keyboard"):
+    for path in sorted(Path(rel_dir).rglob("*.swift")):
+        source, matches, tokens = swift_tokens(path)
+        for i, token in enumerate(tokens):
+            if token in forbidden_net:
+                line = source.count("\n", 0, matches[i].start()) + 1
+                fail(path, line, f"offline-only app target must not use network API `{token}`")
+        line_count = len(source.splitlines())
+        if line_count > 450:
+            fail(path, line_count, f"Swift source file has {line_count} lines (limit 450); split by independent behavior")
+
+kb_path = Path("Keyboard/DictationKeyboard.swift")
+kb_source, _, kb_tokens = swift_tokens(kb_path)
+for prio in ("249", "999"):
+    if ["UILayoutPriority", "(", prio, ")"] not in [kb_tokens[i:i + 4] for i in range(len(kb_tokens) - 3)]:
+        fail(kb_path, 1, f"DictationKeyboard must keep UILayoutPriority({prio}) for bottom-row Auto Layout")
 
 print("Config and privacy checks passed")
 PY
