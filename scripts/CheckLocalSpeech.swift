@@ -6,9 +6,11 @@ import Foundation
 struct CheckLocalSpeech {
     @MainActor
     static func main() async throws {
+        let offline = CommandLine.arguments.dropFirst().contains("--offline")
         let temp = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
         try checkRecordingCleanup(in: temp)
         try checkKeyboardSession(in: temp)
+        if offline { return }
         try await LocalSpeech.prepare()
         try await checkEmptyAndSilentRecordings(in: temp)
         let audio = URL(fileURLWithPath: CommandLine.arguments[1])

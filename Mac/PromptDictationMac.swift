@@ -1,7 +1,6 @@
 import AppKit
 import ApplicationServices
 import AVFoundation
-import Carbon
 import SwiftUI
 
 @main
@@ -29,8 +28,14 @@ struct PromptDictationMac: App {
             if !dictation.accessibilityEnabled {
                 Button("Enable Insertion in Other Apps") { dictation.requestAccessibility() }
             }
+            if dictation.microphoneDenied {
+                Button("Open Microphone Settings") { dictation.openMicrophoneSettings() }
+            }
             if dictation.canCancel {
                 Button("Cancel Recording") { dictation.cancel() }
+            }
+            if dictation.isProcessing {
+                Button("Cancel Transcription") { dictation.cancel() }
             }
             Divider()
             Button("Quit") {
@@ -63,8 +68,13 @@ final class MacDictation {
     private(set) var pendingText: String?
     private(set) var shortcutError: String?
     private(set) var accessibilityEnabled = AXIsProcessTrusted()
+    private(set) var microphoneDenied = AVCaptureDevice.authorizationStatus(for: .audio) == .denied
     var canStart: Bool { phase == .idle && pendingText == nil }
     var isRecording: Bool { phase == .recording }
+    var isProcessing: Bool {
+        if case .processing = phase { return true }
+        return false
+    }
     var canCancel: Bool {
         if case .preparing = phase { return true }
         return isRecording
@@ -87,7 +97,7 @@ final class MacDictation {
                 MainActor.assumeIsolated { self?.cleanupForTermination() }
             }),
             (workspace, workspace.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refreshAccessibility() }
+                MainActor.assumeIsolated { self?.refreshPermissions() }
             }),
             (distributed, distributed.addObserver(forName: .init("com.apple.accessibility.api"), object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.scheduleAccessibilityRefresh() }
@@ -109,10 +119,17 @@ final class MacDictation {
         // The Objective-C SDK imports this constant as a mutable global.
         let prompt = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         AXIsProcessTrustedWithOptions(prompt)
-        refreshAccessibility()
+        refreshPermissions()
     }
 
-    private func refreshAccessibility() { accessibilityEnabled = AXIsProcessTrusted() }
+    func openMicrophoneSettings() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+    }
+
+    private func refreshPermissions() {
+        accessibilityEnabled = AXIsProcessTrusted()
+        microphoneDenied = AVCaptureDevice.authorizationStatus(for: .audio) == .denied
+    }
 
     private func scheduleAccessibilityRefresh() {
         accessibilityRefresh?.cancel()
@@ -120,7 +137,7 @@ final class MacDictation {
             // The trust check can lag behind the distributed notification.
             try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled else { return }
-            self?.refreshAccessibility()
+            self?.refreshPermissions()
             self?.accessibilityRefresh = nil
         }
     }
@@ -142,8 +159,9 @@ final class MacDictation {
     }
 
     func cancel() {
+        let wasProcessing = isProcessing
         resetSession()
-        status = "Recording canceled"
+        status = wasProcessing ? "Transcription canceled" : "Recording canceled"
     }
 
     func cleanupForTermination() {
@@ -173,7 +191,7 @@ final class MacDictation {
     }
 
     func toggle(from trigger: Trigger) {
-        refreshAccessibility()
+        refreshPermissions()
         switch phase {
         case .idle:
             guard canStart else {
@@ -191,7 +209,7 @@ final class MacDictation {
         case .recording:
             finish()
         case .processing:
-            break
+            if trigger == .shortcut { NSSound.beep() }
         }
     }
 
@@ -201,6 +219,7 @@ final class MacDictation {
             let allowed = await AVCaptureDevice.requestAccess(for: .audio)
             guard phase == .preparing(attempt) else { return }
             guard allowed else { throw DictationError.microphoneDenied }
+            refreshPermissions()
             if !prepared {
                 try await LocalSpeech.prepare()
                 guard phase == .preparing(attempt) else { return }
@@ -219,6 +238,7 @@ final class MacDictation {
         } catch {
             guard phase == .preparing(attempt) else { return }
             cancel()
+            refreshPermissions()
             status = error.localizedDescription
         }
     }
@@ -274,123 +294,5 @@ final class MacDictation {
             guard phase == .processing(attempt), !Task.isCancelled else { return }
             status = error.localizedDescription
         }
-    }
-}
-
-@MainActor
-private struct InsertionTarget {
-    enum Outcome { case inserted, pasteRequested, clipboardOnly, manualCopy, unconfirmed }
-
-    let pid: pid_t
-    let window: AXUIElement?
-    let field: AXUIElement
-    let selection: NSRange
-    let clipboardChangeCount: Int
-
-    static func current() -> Self? {
-        guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication else { return nil }
-        let root = AXUIElementCreateApplication(app.processIdentifier)
-        guard let field = readElement(root, kAXFocusedUIElementAttribute),
-              let role = read(field, kAXRoleAttribute) as? String,
-              [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role),
-              (read(field, kAXSubroleAttribute) as? String) != kAXSecureTextFieldSubrole,
-              let selection = selectedRange(of: field) else { return nil }
-        return Self(
-            pid: app.processIdentifier, window: readElement(root, kAXFocusedWindowAttribute),
-            field: field, selection: selection,
-            clipboardChangeCount: NSPasteboard.general.changeCount
-        )
-    }
-
-    func insert(_ text: String) -> Outcome {
-        guard isStillFocused else { return .manualCopy }
-
-        let selectedText = kAXSelectedTextAttribute as CFString
-        var canSet: DarwinBoolean = false
-        if AXUIElementIsAttributeSettable(field, selectedText, &canSet) == .success, canSet.boolValue {
-            guard isStillFocused else { return .manualCopy }
-            switch AXUIElementSetAttributeValue(field, selectedText, text as CFString) {
-            case .success: return .inserted
-            case .attributeUnsupported, .notImplemented: break
-            // An IPC error does not establish that the destination left the field untouched.
-            default: return .unconfirmed
-            }
-        }
-
-        let clipboard = NSPasteboard.general
-        guard let source = CGEventSource(stateID: .privateState),
-              let pasteKey = Self.pasteKeyCode(),
-              let down = CGEvent(keyboardEventSource: source, virtualKey: pasteKey, keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: pasteKey, keyDown: false),
-              isStillFocused, clipboard.changeCount == clipboardChangeCount else { return .manualCopy }
-        let count = clipboard.prepareForNewContents(with: .currentHostOnly)
-        guard clipboard.setString(text, forType: .string), clipboard.changeCount == count else {
-            return .manualCopy
-        }
-        let destinationMatches = isStillFocused
-        guard clipboard.changeCount == count else { return .manualCopy }
-        guard destinationMatches else { return .clipboardOnly }
-
-        down.flags = .maskCommand
-        up.flags = .maskCommand
-        down.postToPid(pid)
-        up.postToPid(pid)
-        return .pasteRequested
-    }
-
-    private static func pasteKeyCode() -> CGKeyCode? {
-        guard let inputSource = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
-              let property = TISGetInputSourceProperty(inputSource, kTISPropertyUnicodeKeyLayoutData) else { return nil }
-        let data = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue()
-        return withExtendedLifetime(inputSource) {
-            guard let bytes = CFDataGetBytePtr(data) else { return nil }
-            let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
-            for key in UInt16(0)..<128 {
-                var deadKeyState: UInt32 = 0
-                var length = 0
-                var character: UniChar = 0
-                let result = UCKeyTranslate(
-                    layout, key, UInt16(kUCKeyActionDown), UInt32(cmdKey >> 8), UInt32(LMGetKbdType()),
-                    UInt32(kUCKeyTranslateNoDeadKeysMask), &deadKeyState, 1, &length, &character
-                )
-                if result == noErr, length == 1, character == UInt8(ascii: "v") || character == UInt8(ascii: "V") {
-                    return key
-                }
-            }
-            return nil
-        }
-    }
-
-    private var isStillFocused: Bool {
-        guard let current = Self.current(), pid == current.pid,
-              CFEqual(field, current.field), selection == current.selection else { return false }
-        switch (window, current.window) {
-        case let (original?, focused?): return CFEqual(original, focused)
-        case (nil, nil): return true
-        default: return false
-        }
-    }
-
-    private static func readElement(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
-        guard let value = read(element, attribute), CFGetTypeID(value) == AXUIElementGetTypeID() else {
-            return nil
-        }
-        return (value as! AXUIElement)
-    }
-
-    private static func selectedRange(of field: AXUIElement) -> NSRange? {
-        guard let value = read(field, kAXSelectedTextRangeAttribute),
-              CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
-        let rangeValue = value as! AXValue
-        var range = CFRange()
-        guard AXValueGetValue(rangeValue, .cfRange, &range), range.location >= 0, range.length >= 0 else {
-            return nil
-        }
-        return NSRange(location: range.location, length: range.length)
-    }
-
-    private static func read(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
-        var value: CFTypeRef?
-        return AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success ? value : nil
     }
 }

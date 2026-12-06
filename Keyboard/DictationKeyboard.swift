@@ -26,6 +26,7 @@ final class DictationKeyboard: UIInputViewController {
     private var isVisible = false
     private var globeButton: UIButton?
     private var symbolsButton: UIButton?
+    private var returnButton: UIButton?
     private var shiftButton: UIButton?
     private var deleteRepeatTask: Task<Void, Never>?
     private var didRepeatDelete = false
@@ -92,7 +93,6 @@ final class DictationKeyboard: UIInputViewController {
         }
 
         let globe = key("🌐", label: "Switch keyboard") {}
-        globe.isHidden = !needsInputModeSwitchKey
         globe.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
         globeButton = globe
         let symbols = key("123", label: "Toggle letters and numbers") { [weak self] in
@@ -105,6 +105,7 @@ final class DictationKeyboard: UIInputViewController {
         let space = key("Space", label: "Space") { [weak self] in self?.textDocumentProxy.insertText(" ") }
         let period = key(".", label: "Period") { [weak self] in self?.textDocumentProxy.insertText(".") }
         let returnKey = key("Return", label: "Return") { [weak self] in self?.textDocumentProxy.insertText("\n") }
+        returnButton = returnKey
         addRow([globe, symbols, comma, space, period, returnKey], distribution: .fill, to: layout)
         space.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let bottomWidths = [
@@ -119,6 +120,7 @@ final class DictationKeyboard: UIInputViewController {
         NSLayoutConstraint.activate(bottomWidths)
         refreshKeys()
         refresh()
+        updateReturnKeyTitle()
     }
 
     override func viewWillLayoutSubviews() {
@@ -132,15 +134,13 @@ final class DictationKeyboard: UIInputViewController {
         controlsStack.axis = large ? .vertical : .horizontal
         controlsStack.alignment = large ? .fill : .center
         statusLabel.numberOfLines = large ? 0 : 2
-        let rowHeight: CGFloat = traitCollection.verticalSizeClass == .compact ? 36 : 43
-        for constraint in rowHeightConstraints {
-            constraint.constant = rowHeight
-        }
+        rowHeightConstraints.forEach { $0.constant = traitCollection.verticalSizeClass == .compact ? 36 : 43 }
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         refresh()
+        updateReturnKeyTitle()
         poller?.cancel()
         poller = Task { [weak self] in
             while !Task.isCancelled {
@@ -181,13 +181,25 @@ final class DictationKeyboard: UIInputViewController {
         pendingInsertion = nil
     }
 
+    override func textDidChange(_ textInput: (any UITextInput)?) {
+        super.textDidChange(textInput)
+        updateReturnKeyTitle()
+    }
+
+    private func updateReturnKeyTitle() {
+        let titles: [UIReturnKeyType: String] = [
+            .search: "Search", .send: "Send", .go: "Go", .done: "Done", .next: "Next",
+            .join: "Join", .continue: "Continue", .route: "Route", .google: "Search", .yahoo: "Search", .emergencyCall: "Call"
+        ]
+        let title = textDocumentProxy.returnKeyType.flatMap { titles[$0] } ?? "Return"
+        returnButton?.configuration?.title = title
+        returnButton?.accessibilityLabel = title
+    }
+
     private func configure(_ button: UIButton, for control: Control) {
         button.setContentHuggingPriority(.required, for: .horizontal)
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
-        button.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            pressedTickets[control] = displayedTicket
-        }, for: .touchDown)
+        button.addAction(UIAction { [weak self] _ in self?.pressedTickets[control] = self?.displayedTicket }, for: .touchDown)
         button.addAction(UIAction { [weak self] _ in self?.pressedTickets[control] = nil }, for: [.touchCancel, .touchUpOutside])
         button.addAction(UIAction { [weak self] _ in self?.perform(control) }, for: .touchUpInside)
     }
@@ -223,9 +235,8 @@ final class DictationKeyboard: UIInputViewController {
             stopDeleteRepeat()
             if shouldDelete { textDocumentProxy.deleteBackward() }
         }, for: .touchUpInside)
-        button.addAction(UIAction { [weak self] _ in
-            self?.stopDeleteRepeat()
-        }, for: [.touchDragExit, .touchUpOutside, .touchCancel])
+        button.addAction(UIAction { [weak self] _ in self?.deleteRepeatTask?.cancel(); self?.deleteRepeatTask = nil }, for: .touchDragExit)
+        button.addAction(UIAction { [weak self] _ in self?.stopDeleteRepeat() }, for: [.touchUpOutside, .touchCancel])
     }
 
     private func stopDeleteRepeat() {
@@ -261,11 +272,7 @@ final class DictationKeyboard: UIInputViewController {
         let shiftActive = !numbers && shift
         shiftButton?.isEnabled = !numbers
         shiftButton?.accessibilityValue = shiftActive ? "on" : "off"
-        if shiftActive {
-            shiftButton?.accessibilityTraits.insert(.selected)
-        } else {
-            shiftButton?.accessibilityTraits.remove(.selected)
-        }
+        if shiftActive { shiftButton?.accessibilityTraits.insert(.selected) } else { shiftButton?.accessibilityTraits.remove(.selected) }
     }
 
     private func refresh() {
