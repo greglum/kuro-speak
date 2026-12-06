@@ -27,7 +27,7 @@ sh scripts/check-local-speech.sh
 6. **[Done - Wave 7]** Clear pending Mac transcripts after 45 seconds, make `copy()` read the current transcript, and complete `isolated deinit` and termination cleanup in `Mac/PromptDictationMac.swift`. Document the limit in `README.md`.
 7. **[Done - Wave 8]** Add runtime tests for `KeyboardSession.send(_:)`, `command()`, and `clear()` in `scripts/CheckLocalSpeech.swift`. Add deterministic configuration and privacy checks in `scripts/check-local-speech.sh`.
 8. **[Done - Wave 9]** Bound iOS keyboard Dynamic Type scaling, keep keycaps and action buttons on one line, and update the layout when text size or vertical size class changes in `Keyboard/DictationKeyboard.swift`.
-9. **[Ready for PR - Wave 12]** Mark automatic Mac pasteboard writes in `Mac/InsertionTarget.swift` with `org.nspasteboard.TransientType` so clipboard managers skip transient auto-paste writes, and sync `README.md` and `docs/improvement-log.md`.
+9. **[Done - Wave 12]** Mark automatic Mac pasteboard writes in `Mac/InsertionTarget.swift` with `org.nspasteboard.TransientType` so clipboard managers skip transient auto-paste writes, and sync `README.md` and `docs/improvement-log.md`.
 10. **[Blocked external access]** Run `sh scripts/check-local-speech.sh --offline` in `.github/workflows/build.yml`. The active GitHub OAuth token lacks the `workflow` scope.
 
 ## Decision log
@@ -46,9 +46,12 @@ sh scripts/check-local-speech.sh
 - In the `a9112d9` audit, Gemini 4 Neon measured the AX5 keyboard at 601 to 697 pt in portrait and 421 pt in landscape on iOS 26.5 Simulator. Keycaps wrapped to three lines, and recording button titles broke mid-word.
 - Wave 9 patches `Keyboard/DictationKeyboard.swift`, which already owns the key styles, rows, and controls. Setting text size limits and reacting to trait changes there keeps the keyboard input and recording behavior in place. A rebuild would also have to recreate that behavior and the bottom-row layout.
 - Local Wave 6 (`wave/6-keyboard-dynamic-type-bounds`) was superseded by Wave 9 (PR #11, `58d64c1`); its diff was saved to scratch and discarded without a PR.
-- Opus 5.5 (`claude-opus-5-5-high` via Antigravity, after `claudeAgent` hit its weekly limit) audited all 15 tracked files at `58d64c1` and ranked the Mac auto-paste `org.nspasteboard.TransientType` marker as the sole concrete code PR, plus log and `README.md` drift cleanup.
+- Opus 5.5 (`claude-opus-5-5-high` via Antigravity, after `claudeAgent` hit its weekly limit) audited all 16 tracked files at `58d64c1` and ranked the Mac auto-paste `org.nspasteboard.TransientType` marker as the sole concrete code PR, plus log and `README.md` drift cleanup.
 - Wave 12 uses a two-line surgical addition in `Mac/InsertionTarget.swift` (leaving manual `Copy Transcript` unmarked) plus doc sync; a rebuild is unnecessary.
-- Stop-rule counter is `0 / 3` consecutive waves without a PR.
+- Waves 13, 14, and 15 audited `origin/main` (`957eda89722182ca3c14a213129ac13cab2be3ee`) across Opus 5.5 and Codex GPT-6.2 Sol and found no improvement clearing the PR bar. Two Codex Wave 15 candidates were reviewed with Opus 5.5 and rejected:
+  - Audio tap Start/Finish trimming (`Shared/LocalDictation.swift`): iOS boundaries are set by 250 ms command polling so trimming would cut real speech, while Mac tail loss averages about 40 ms and an async finish drain adds clock-domain and state-machine risk.
+  - Atomic `NSPasteboardItem` + `writeObjects` (`Mac/InsertionTarget.swift`): the race window is about 1e-4 or less per auto-paste and worst-case harm matches existing manual copy behavior; if ever revisited, a two-line marker-first `setData` swap before `setString` is simpler.
+- Stop-rule counter is `3 / 3` consecutive waves without a PR (stop rule met at `957eda89722182ca3c14a213129ac13cab2be3ee`). This docs-only close-out PR updates the log without resetting the counter or starting a new wave.
 
 ## Archived waves
 
@@ -62,7 +65,7 @@ sh scripts/check-local-speech.sh
 
 ## Wave 12
 
-- Status is `ready for PR`.
+- Status is `merged`.
 - Branch is `wave/12-mac-pasteboard-transient`.
 
 ### Acceptance conditions
@@ -84,7 +87,14 @@ sh scripts/check-local-speech.sh
 - `sh scripts/check-local-speech.sh --offline` -> exit 0 (`Config and privacy checks passed`, `Audio tap isolation check passed`, `Recording cleanup fixture passed`, `Keyboard session fixture passed`)
 - `sh scripts/check-local-speech.sh` -> exit 0 (`Config and privacy checks passed`, `Audio tap isolation check passed`, `Recording cleanup fixture passed`, `Keyboard session fixture passed`, `Empty and silent recording fixtures passed`, `Local speech fixture passed`)
 
-- PR link: pending (opening next).
-- Merge SHA: pending.
-- PR checks: pending.
+- PR link: https://github.com/greglum/kuro-speak/pull/12
+- Merge SHA: `957eda89722182ca3c14a213129ac13cab2be3ee`.
+- PR checks: `Build Apple apps` passed on PR #12 (`5ba6810deda15ee1c5dd1205eb3de5486654b092`) and on post-merge `main` push (`957eda89722182ca3c14a213129ac13cab2be3ee`, run `47714371140`).
 - Review: Opus 5.5 (`claude-opus-5-5-high` via Antigravity) PASS, zero blocking defects; independently reproduced the private named `NSPasteboard` runtime probe and noted four non-blocking observations (added Wave 10 and 11 no-PR audit summary and aligned Wave 12 status wording here).
+
+## Waves 13 to 15 (campaign close-out)
+
+- **Wave 13 (`957eda8`, Opus 5.5):** `NO_PR_WORTHY_IMPROVEMENT` (counter `1 / 3`). Full adversarial review across iOS, keyboard, Mac, shared audio/IPC, and scripts; empirical `LocalSpeech.transcriber()` multi-segment probe confirmed Apple prepends leading spaces across segments.
+- **Wave 14 (`957eda8`, Opus 5.5):** `NO_PR_WORTHY_IMPROVEMENT` (counter `2 / 3`). All three Release builds passed with 0 compiler, linker, or deprecation warnings; packaging and `0.1.0 (1)` versions verified; throwaway probes confirmed `LocalSpeech.transcribe` cancels a 188 s clip in under 1 ms across 10 rapid cancels, `DictationMicrophone` failure paths and `removeAbandonedRecordings()` behave cleanly, and `check-local-speech.sh --offline` passes from `/tmp`.
+- **Wave 15 (`957eda8`, parallel Opus 5.5 + Codex GPT-6.2 Sol, adjudicated by Opus 5.5):** `NO_PR_WORTHY_IMPROVEMENT` (counter `3 / 3`, stop rule met). Opus 5.5 verified malformed JSON/privacy resilience, 100-cycle leak hygiene, and archive link/SHA accuracy; Codex's two candidates (tap Start/Finish trimming and `writeObjects` transient write) were reviewed with Opus 5.5 and rejected as below the PR bar.
+- This docs-only close-out PR records the final state on `main` and does not reset the stop-rule counter or start a new wave.
