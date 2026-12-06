@@ -6,8 +6,34 @@ scratch=$(mktemp -d "${TMPDIR:-/tmp}/prompt-dictation.XXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 
 xcrun swiftc -swift-version 6 -emit-sil "$project_dir/Shared/LocalDictation.swift" > "$scratch/local.sil"
-if awk '/^\/\/ closure #/,/^} \/\/ end sil function/' "$scratch/local.sil" | grep -q 'swift_task_isCurrentExecutor'; then
-    echo "Audio callback closure contains a Swift actor executor check" >&2
+if ! awk '
+    /^\/\/ closure #/ {
+        in_closure = 1
+        expect_tap_isolation = ($0 == "// closure #1 in DictationMicrophone.makeTapBlock()")
+        if (expect_tap_isolation) found_tap = 1
+        next
+    }
+    expect_tap_isolation {
+        if ($0 == "// Isolation: nonisolated") tap_nonisolated = 1
+        expect_tap_isolation = 0
+    }
+    in_closure && /swift_task_isCurrentExecutor/ { bad_executor = 1 }
+    /^} \/\/ end sil function/ { in_closure = 0; expect_tap_isolation = 0 }
+    END {
+        if (!found_tap) {
+            print "Audio tap closure was not found in emitted SIL" > "/dev/stderr"
+            exit 1
+        }
+        if (!tap_nonisolated) {
+            print "Audio tap closure is not marked nonisolated in emitted SIL" > "/dev/stderr"
+            exit 1
+        }
+        if (bad_executor) {
+            print "Audio callback closure contains a Swift actor executor check" > "/dev/stderr"
+            exit 1
+        }
+    }
+' "$scratch/local.sil"; then
     exit 1
 fi
 echo "Audio tap isolation check passed"

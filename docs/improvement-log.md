@@ -20,8 +20,8 @@ sh scripts/check-local-speech.sh
 ## Ranked backlog by user impact and risk
 
 1. **[Done - Wave 1]** Fix correctness and remove dead code in `iOS/MobileDictation.swift`. Stop `copy()` from publishing status twice and masking errors. Remove the unreachable `isFinishingTranscription` block in `discard()`.
-2. **[Ready for PR - Wave 2]** In `Keyboard/DictationKeyboard.swift`, deactivate the globe width constraint before hiding the globe. Show the globe before reactivating its constraint. Set Space's horizontal hugging priority to 249 so it can take up extra width in the bottom row on Face ID iPhones.
-3. **[Approved by Neon - Wave 3]** In `scripts/check-local-speech.sh:8-12`, require one `awk` pass over the emitted SIL to match `// closure #1 in DictationMicrophone.makeTapBlock()`, assert `// Isolation: nonisolated` (closing a live regression gap where removing `nonisolated` silently passed), and reject `swift_task_isCurrentExecutor` in any closure block.
+2. **[Done - Wave 2]** In `Keyboard/DictationKeyboard.swift`, deactivate the globe width constraint before hiding the globe. Show the globe before reactivating its constraint. Set Space's horizontal hugging priority to 249 so it can take up extra width in the bottom row on Face ID iPhones.
+3. **[Ready for PR - Wave 3]** In `scripts/check-local-speech.sh`, use one `awk` pass to find `// closure #1 in DictationMicrophone.makeTapBlock()`, require `// Isolation: nonisolated` on the next line, and reject `swift_task_isCurrentExecutor` in any closure block.
 4. **[Approved by Neon - Wave 4]** In `project.yml:9-10, 39-55, 68-79`, set `CFBundleShortVersionString: $(MARKETING_VERSION)` and `CFBundleVersion: $(CURRENT_PROJECT_VERSION)` in both `info.properties` blocks for `PromptDictationMobile` and `PromptDictationKeyboard` so iOS plists match Mac (`0.1.0` / `1`) instead of XcodeGen's hardcoded `1.0`.
 5. **[Blocked external access]** Run `sh scripts/check-local-speech.sh --offline` in `.github/workflows/build.yml`. The active GitHub OAuth token lacks the `workflow` scope.
 
@@ -31,6 +31,7 @@ sh scripts/check-local-speech.sh
 - Keep `MobileDictation.swift` and patch the two methods. The patch simplifies both methods and removes four net lines (3 insertions, 7 deletions) without changing the architecture.
 - Gemini 4 Neon triaged backlog candidates 2, 3, and 4 as worth small PRs in that exact order (Waves 2, 3, and 4), including the `space` priority 249 fix in Wave 2 and the `// Isolation: nonisolated` SIL check in Wave 3.
 - Wave 2 uses a surgical patch in `Keyboard/DictationKeyboard.swift`. The globe constraint and Space hugging priority fit in the current file under 400 lines. A rewrite would add work without improving this fix.
+- Wave 3 replaces the `awk | grep` pipeline in `scripts/check-local-speech.sh` with one `awk` pass. The change fits in the existing SIL check, so the script needs no rewrite.
 - Stop-rule counter is `0 / 3` consecutive waves without a PR.
 
 ## Wave 1
@@ -54,7 +55,7 @@ sh scripts/check-local-speech.sh
 
 ## Wave 2
 
-- Status is `ready for PR`.
+- Status is `merged`.
 - Branch is `wave/2-keyboard-bottom-row-layout`.
 
 ### Acceptance conditions
@@ -74,6 +75,37 @@ sh scripts/check-local-speech.sh
 - `sh scripts/check-local-speech.sh --offline` -> exit 0 (`Audio tap isolation check passed`, `Recording cleanup fixture passed`, `Keyboard session fixture passed`)
 - `sh scripts/check-local-speech.sh` -> exit 0 (`Empty and silent recording fixtures passed`, `Local speech fixture passed`)
 - `wc -l Keyboard/DictationKeyboard.swift` -> `399` lines; `git diff --check` -> exit 0. Live iOS Simulator/device keyboard layout was not executed.
+
+- PR link: https://github.com/greglum/kuro-speak/pull/5
+- Merge SHA: `9d93fb9a35d4226cdaae5e3fcd3b0a24a4714a7b`.
+- PR checks: `Build Apple apps` passed on PR #5 (`398d7326e1c3ebce0c678e961dc71054c8367515`) and on post-merge `main` push (`9d93fb9a35d4226cdaae5e3fcd3b0a24a4714a7b`).
+- Review: Gemini 4 Neon (`gemini-4-neon-high`) PASS, zero blocking defects.
+- What we learned: Storing the globe button and width constraint together in `globeControl` and lowering Space's horizontal hugging priority from 250 to 249 fixes the Face ID bottom-row layout conflict with zero net lines added.
+
+## Wave 3
+
+- Status is `ready for PR`.
+- Branch is `wave/3-harden-sil-isolation-gate`.
+
+### Acceptance conditions
+
+1. `scripts/check-local-speech.sh` fails and writes a clear error to stderr if it cannot find `// closure #1 in DictationMicrophone.makeTapBlock()` in the emitted SIL.
+2. The script fails and writes a clear error to stderr unless the line immediately after that closure marker is `// Isolation: nonisolated`. This catches removal of `nonisolated` from `makeTapBlock()`.
+3. The script still fails if any `// closure #` SIL block contains `swift_task_isCurrentExecutor`. This catches an inline `@MainActor` tap closure.
+4. Run negative checks on temporary copies in `$TMPDIR` and leave tracked files untouched. Each case must exit nonzero: a missing tap closure marker, a `makeTapBlock()` without `nonisolated`, and an inline `@MainActor` tap closure. All six required commands must exit 0 with the unmodified `LocalDictation.swift`.
+
+### Verification exit codes
+
+- `sh -n scripts/check-local-speech.sh` -> exit 0; `git diff --check` -> exit 0
+- Temp-copy negative proof (drop `nonisolated` on `makeTapBlock()`) -> exit 1 (`Audio tap closure is not marked nonisolated in emitted SIL`)
+- Temp-copy negative proof (rename `makeTapBlock` to `renamedTapBlock`) -> exit 1 (`Audio tap closure was not found in emitted SIL`)
+- Temp-copy negative proof (inline tap closure in `@MainActor activate()`) -> exit 1 (`Audio callback closure contains a Swift actor executor check`)
+- `xcodegen generate --spec project.yml --project .` -> exit 0
+- `xcodebuild -project PromptDictation.xcodeproj -scheme PromptDictationMac -destination 'generic/platform=macOS' -quiet build CODE_SIGNING_ALLOWED=NO` -> exit 0
+- `xcodebuild -project PromptDictation.xcodeproj -scheme PromptDictationMobile -destination 'generic/platform=iOS Simulator' -quiet build CODE_SIGNING_ALLOWED=NO` -> exit 0
+- `xcodebuild -project PromptDictation.xcodeproj -scheme PromptDictationMobile -destination 'generic/platform=iOS' -quiet build CODE_SIGNING_ALLOWED=NO` -> exit 0
+- `sh scripts/check-local-speech.sh --offline` -> exit 0
+- `sh scripts/check-local-speech.sh` -> exit 0
 
 - PR link: pending (opening next).
 - Merge SHA: pending.
