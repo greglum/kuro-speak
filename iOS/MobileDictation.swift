@@ -14,33 +14,44 @@ final class MobileDictation {
     private var deadline = ContinuousClock.now
     private var heartbeat: Task<Void, Never>?
     private var transcription: Task<Void, Never>?
+    private var startupTask: Task<Void, Never>?
+    private var recoveryTimer: Task<Void, Never>?
+    private var lastDelivery: (ticket: UUID, claim: UUID)?
     private var prepared = false
 
     private(set) var phase = KeyboardSession.Phase.ready
-    var isStarting: Bool { startup != nil }
+    var isStarting: Bool { startup != nil || startupTask != nil }
     var isActive: Bool { session != nil }
     private(set) var transcript: String?
     private(set) var message: String?
 
     init() { transport?.clear() }
 
-    func enable() async {
+    func beginEnabling() {
         guard !isStarting, !isActive else { return }
+        startupTask = Task { await enable() }
+    }
+
+    func enable() async {
+        guard startup == nil, !isActive else { return }
         let attempt = UUID()
         startup = attempt
         message = nil
         defer {
-            if startup == attempt { startup = nil }
+            if startup == attempt {
+                startup = nil
+                startupTask = nil
+            }
         }
         do {
             guard transport != nil else { throw DictationError.sharedContainerUnavailable }
             guard await AVAudioApplication.requestRecordPermission() else {
                 throw DictationError.microphoneDenied
             }
-            guard startup == attempt else { return }
+            guard startup == attempt, !Task.isCancelled else { return }
             if !prepared {
                 try await LocalSpeech.prepare()
-                guard startup == attempt else { return }
+                guard startup == attempt, !Task.isCancelled else { return }
                 prepared = true
             }
             guard UIApplication.shared.applicationState != .background else {
@@ -48,9 +59,12 @@ final class MobileDictation {
                 return
             }
             let audio = AVAudioSession.sharedInstance()
-            try audio.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers])
+            try audio.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .allowBluetoothHFP, .allowBluetoothA2DP])
             try audio.setActive(true)
             try microphone.activate()
+            recoveryTimer?.cancel()
+            recoveryTimer = nil
+            transcript = nil
             session = UUID()
             transition(to: .ready, expiresIn: .seconds(300))
             heartbeat = Task { [weak self] in
@@ -65,25 +79,54 @@ final class MobileDictation {
         }
     }
 
-    func end(message: String? = nil) {
+    func end(message: String? = nil, preserveTranscript: Bool = false) {
         guard isActive || isStarting else { return }
+        let wasActive = isActive
+        let alreadyCompleted: Bool
+        if wasActive, phase == .delivering, let delivery, let command = transport?.command(),
+           command.ticket == ticket, case let .completeInsertion(claim) = command.action,
+           claim == delivery.claim {
+            alreadyCompleted = true
+        } else {
+            alreadyCompleted = false
+        }
+        startupTask?.cancel()
+        startupTask = nil
         heartbeat?.cancel()
         heartbeat = nil
         transcription?.cancel()
         transcription = nil
         startup = nil
         session = nil
-        transcript = nil
+        lastDelivery = nil
+        let retained = (wasActive && preserveTranscript && !alreadyCompleted) ? (transcript ?? delivery?.text) : nil
         delivery = nil
         transport?.clear()
         microphone.deactivate()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         phase = .ready
         self.message = message
+        guard wasActive else { return }
+        recoveryTimer?.cancel()
+        recoveryTimer = nil
+        transcript = retained
+        if retained != nil {
+            recoveryTimer = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(45)) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.clearRetainedTranscript()
+            }
+        }
+    }
+
+    private func clearRetainedTranscript() {
+        guard !isActive else { return }
+        transcript = nil
+        recoveryTimer = nil
     }
 
     func mediaServicesReset() {
-        end(message: "Audio services restarted. Start a new session when ready.")
+        end(message: "Audio services restarted. Start a new session when ready.", preserveTranscript: true)
         microphone = DictationMicrophone()
     }
 
@@ -92,7 +135,11 @@ final class MobileDictation {
         do {
             try microphone.begin()
             message = nil
+            recoveryTimer?.cancel()
+            recoveryTimer = nil
+            transcript = nil
             transition(to: .recording, expiresIn: .seconds(180))
+            _ = publishStatus()
         } catch {
             end(message: error.localizedDescription)
         }
@@ -116,40 +163,50 @@ final class MobileDictation {
                     transition(to: .failed, expiresIn: .seconds(300))
                 }
             }
+            _ = publishStatus()
         } catch {
             end(message: error.localizedDescription)
         }
     }
 
-    private func cancelRecording() {
+    func cancelRecording() {
         guard phase == .recording else { return }
         do {
             try microphone.discardRecording()
             message = "Recording canceled."
             transition(to: .ready, expiresIn: .seconds(300))
+            if isActive { _ = publishStatus() }
         } catch {
             end(message: "Could not discard the recording. Start a new session when ready.")
         }
     }
 
     func discard() {
-        guard phase == .result || phase == .recovery else { return }
-        clearResult()
-        _ = publishStatus()
+        guard transcript != nil else { return }
+        recoveryTimer?.cancel()
+        recoveryTimer = nil
+        if isActive, phase == .result || phase == .recovery {
+            clearResult()
+            _ = publishStatus()
+        } else {
+            transcript = nil
+            delivery = nil
+            message = nil
+        }
     }
 
     func copy() {
-        guard phase == .result || phase == .recovery, let transcript else { return }
+        guard let text = transcript else { return }
         discard()
-        UIPasteboard.general.setItems(
-            [["public.utf8-plain-text": transcript]], options: [.localOnly: true]
-        )
+        UIPasteboard.general.setItems([["public.utf8-plain-text": text]], options: [.localOnly: true])
+        message = "Transcript copied."
+        if isActive { _ = publishStatus() }
     }
 
     private func tick() -> Bool {
         guard let transport, isActive else { return false }
         guard microphone.isActive else {
-            end(message: "The microphone stopped. Start a new session when ready.")
+            end(message: "The microphone stopped. Start a new session when ready.", preserveTranscript: true)
             return false
         }
         let command = transport.command()
@@ -163,14 +220,25 @@ final class MobileDictation {
                 }
             case .result, .recovery: clearResult()
             case .delivering:
-                transcript = delivery?.text
-                delivery = nil
-                message = "Insertion wasn’t confirmed. Check the draft before copying the transcript."
-                transition(to: .recovery, expiresIn: .seconds(45))
+                if let command, command.ticket == ticket, case let .completeInsertion(claim) = command.action,
+                   delivery?.claim == claim {
+                    clearResult()
+                } else {
+                    let unconfirmed = delivery
+                    lastDelivery = unconfirmed.map { (ticket: ticket, claim: $0.claim) }
+                    transcript = unconfirmed?.text
+                    delivery = nil
+                    message = "Insertion wasn’t confirmed. Check the draft before copying the transcript."
+                    transition(to: .recovery, expiresIn: .seconds(45))
+                }
             default:
                 end(message: "Keyboard session ended. Start a new session to dictate.")
                 return false
             }
+        }
+        if phase == .recovery, let command, let last = lastDelivery, command.ticket == last.ticket,
+           case let .completeInsertion(claim) = command.action, claim == last.claim {
+            clearResult()
         }
         if let command, command.ticket == ticket {
             switch command.action {
@@ -180,7 +248,7 @@ final class MobileDictation {
             case let .insert(claim):
                 if phase == .result, let transcript {
                     self.transcript = nil
-                    delivery = .init(claim: claim, text: transcript, expiresAt: .now.addingTimeInterval(2))
+                    delivery = .init(claim: claim, text: transcript, expiresAt: KeyboardSession.monotonicNow() + 2)
                     transition(to: .delivering, expiresIn: .seconds(2))
                 }
             case let .completeInsertion(claim):
@@ -191,17 +259,20 @@ final class MobileDictation {
     }
 
     private func clearResult() {
+        lastDelivery = nil
+        recoveryTimer?.cancel()
+        recoveryTimer = nil
         transcript = nil
         delivery = nil
         message = nil
-        transition(to: .ready, expiresIn: .seconds(300))
+        if isActive { transition(to: .ready, expiresIn: .seconds(300)) }
     }
 
     private func publishStatus() -> Bool {
         guard let transport, isActive else { return false }
         do {
             try transport.publish(.init(
-                ticket: ticket, updated: .now, phase: phase, delivery: delivery, message: message
+                ticket: ticket, updated: KeyboardSession.monotonicNow(), phase: phase, delivery: delivery, message: message
             ))
             return true
         } catch {

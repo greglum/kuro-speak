@@ -23,6 +23,8 @@ final class DictationKeyboard: UIInputViewController {
     private var requested: (ticket: UUID, until: ContinuousClock.Instant)?
     private var pendingInsertion: InsertionRequest?
     private var isVisible = false
+    private var completedInsertion: (claim: UUID, until: ContinuousClock.Instant)?
+    private var sendError: (ticket: UUID, control: Control, until: ContinuousClock.Instant)?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -127,6 +129,18 @@ final class DictationKeyboard: UIInputViewController {
         poller = nil
         pressedTickets.removeAll()
         pendingInsertion = nil
+        completedInsertion = nil
+        sendError = nil
+    }
+
+    override func selectionWillChange(_ textInput: (any UITextInput)?) {
+        super.selectionWillChange(textInput)
+        pendingInsertion = nil
+    }
+
+    override func textWillChange(_ textInput: (any UITextInput)?) {
+        super.textWillChange(textInput)
+        pendingInsertion = nil
     }
 
     private func configure(_ button: UIButton, for control: Control) {
@@ -174,22 +188,34 @@ final class DictationKeyboard: UIInputViewController {
     private func refresh() {
         displayedTicket = nil
         guard hasFullAccess else {
+            sendError = nil
+            completedInsertion = nil
             pendingInsertion = nil
             show("Allow Full Access in Settings to connect.", button: "Dictate", enabled: false)
             return
         }
         guard let transport, let status = transport.status() else {
+            sendError = nil
+            completedInsertion = nil
             pendingInsertion = nil
             show("Start a keyboard session in Kuro Speak.", button: "Dictate", enabled: false)
             return
         }
+        if let sendError, sendError.ticket == status.ticket, ContinuousClock.now < sendError.until {
+            displayedTicket = status.ticket
+            show("Could not connect to Kuro Speak.", button: "Retry")
+            return
+        }
+        sendError = nil
         if let pending = pendingInsertion {
             if !isVisible || view.window == nil || textDocumentProxy.documentIdentifier != pending.document ||
                 ContinuousClock.now >= pending.deadline {
                 pendingInsertion = nil
             } else if status.phase == .delivering, let delivery = status.delivery,
-                      delivery.claim == pending.claim, Date.now < delivery.expiresAt {
+                      delivery.claim == pending.claim, KeyboardSession.monotonicNow() < delivery.expiresAt {
                 pendingInsertion = nil
+                requested = nil
+                completedInsertion = (delivery.claim, ContinuousClock.now.advanced(by: .seconds(2)))
                 textDocumentProxy.insertText(delivery.text)
                 // A lost completion still expires on the host.
                 try? transport.send(.init(ticket: status.ticket, action: .completeInsertion(delivery.claim)))
@@ -209,13 +235,35 @@ final class DictationKeyboard: UIInputViewController {
         requested = nil
         displayedTicket = status.ticket
         switch status.phase {
-        case .ready: show(status.message ?? "Microphone session active", button: "Dictate", symbol: "mic.fill")
-        case .recording: show("Recording…", button: "Finish", symbol: "stop.fill", canCancel: true)
-        case .processing: show("Transcribing…", button: "Wait", enabled: false)
-        case .result: show("Transcript ready", button: "Insert")
-        case .delivering: show("Finishing keyboard insertion…", button: "Wait", enabled: false)
-        case .recovery: show("Check the draft. Open Kuro Speak to recover the transcript.", button: "Insert", enabled: false)
-        case .failed: show(status.message ?? "Transcription failed.", button: "Retry")
+        case .ready:
+            if status.message == nil, let completed = completedInsertion, ContinuousClock.now < completed.until {
+                show("Transcript inserted", button: "Dictate", symbol: "mic.fill")
+            } else {
+                completedInsertion = nil
+                show(status.message ?? "Microphone session active", button: "Dictate", symbol: "mic.fill")
+            }
+        case .recording:
+            completedInsertion = nil
+            show("Recording…", button: "Finish", symbol: "stop.fill", canCancel: true)
+        case .processing:
+            completedInsertion = nil
+            show("Transcribing…", button: "Wait", enabled: false)
+        case .result:
+            completedInsertion = nil
+            show("Transcript ready", button: "Insert")
+        case .delivering:
+            if status.delivery?.claim == completedInsertion?.claim {
+                show("Transcript inserted", button: "Wait", enabled: false)
+            } else {
+                completedInsertion = nil
+                show("Finishing keyboard insertion…", button: "Wait", enabled: false)
+            }
+        case .recovery:
+            completedInsertion = nil
+            show("Check the draft. Open Kuro Speak to recover the transcript.", button: "Insert", enabled: false)
+        case .failed:
+            completedInsertion = nil
+            show(status.message ?? "Transcription failed.", button: "Retry")
         }
     }
 
@@ -227,9 +275,10 @@ final class DictationKeyboard: UIInputViewController {
             refresh()
             return
         }
+        let effectiveControl = (sendError?.ticket == status.ticket && control == .dictate) ? sendError!.control : control
         let action: KeyboardSession.Command.Action
         var insertion: InsertionRequest?
-        switch (control, status.phase) {
+        switch (effectiveControl, status.phase) {
         case (.cancel, .recording): action = .cancelRecording
         case (.dictate, .ready), (.dictate, .failed): action = .start
         case (.dictate, .recording): action = .stop
@@ -242,10 +291,12 @@ final class DictationKeyboard: UIInputViewController {
         }
         do {
             try transport.send(.init(ticket: status.ticket, action: action))
+            sendError = nil
             pendingInsertion = insertion
             requested = (status.ticket, ContinuousClock.now.advanced(by: .seconds(2)))
             refresh()
         } catch {
+            sendError = (status.ticket, effectiveControl, ContinuousClock.now.advanced(by: .seconds(2)))
             show("Could not connect to Kuro Speak.", button: "Retry")
         }
     }

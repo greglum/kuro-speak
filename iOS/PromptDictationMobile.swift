@@ -5,6 +5,14 @@ import SwiftUI
 struct PromptDictationMobile: App {
     @State private var dictation = MobileDictation()
 
+    @ViewBuilder private var transcriptActions: some View {
+        if let transcript = dictation.transcript {
+            Text(transcript).textSelection(.enabled)
+            Button("Copy Transcript") { dictation.copy() }
+            Button("Discard Transcript", role: .destructive) { dictation.discard() }
+        }
+    }
+
     var body: some Scene {
         WindowGroup {
             NavigationStack {
@@ -12,6 +20,7 @@ struct PromptDictationMobile: App {
                     Section("Keyboard session") {
                         if dictation.isStarting {
                             ProgressView("Preparing dictation…")
+                            Button("Cancel", role: .destructive) { dictation.end() }
                         } else if dictation.isActive {
                             Label("Microphone active", systemImage: "mic.fill")
                                 .font(.headline)
@@ -19,7 +28,7 @@ struct PromptDictationMobile: App {
                             Button("End Keyboard Session", role: .destructive) { dictation.end() }
                         } else {
                             Button("Start Keyboard Session", systemImage: "mic") {
-                                Task { await dictation.enable() }
+                                dictation.beginEnabling()
                             }
                             .fontWeight(.bold)
                             .foregroundStyle(.primary)
@@ -40,18 +49,19 @@ struct PromptDictationMobile: App {
                             case .recording:
                                 Button("Finish Recording", systemImage: "stop.circle") { dictation.stop() }
                                     .fontWeight(.bold)
+                                Button("Cancel Recording", role: .destructive) { dictation.cancelRecording() }
                             case .processing:
                                 ProgressView("Transcribing…")
                             case .result, .recovery:
-                                if let transcript = dictation.transcript {
-                                    Text(transcript).textSelection(.enabled)
-                                    Button("Copy Transcript") { dictation.copy() }
-                                    Button("Discard Transcript", role: .destructive) { dictation.discard() }
-                                }
+                                transcriptActions
                             case .delivering:
                                 ProgressView("Finishing keyboard insertion…")
                             }
                         }
+                    }
+
+                    if !dictation.isActive, dictation.transcript != nil {
+                        Section("Recovered transcript") { transcriptActions }
                     }
 
                     Section("Keyboard setup for other apps") {
@@ -75,7 +85,18 @@ struct PromptDictationMobile: App {
             .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { event in
                 guard event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ==
                     AVAudioSession.InterruptionType.began.rawValue else { return }
-                dictation.end(message: "The microphone was interrupted. Start a new session when ready.")
+                dictation.end(
+                    message: "The microphone was interrupted. Start a new session when ready.",
+                    preserveTranscript: true
+                )
+            }
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { event in
+                guard let raw = event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                      AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
+                dictation.end(
+                    message: "The audio route changed. Start a new session when ready.",
+                    preserveTranscript: true
+                )
             }
             .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification)) { _ in
                 dictation.mediaServicesReset()
