@@ -182,7 +182,52 @@ struct CheckLocalSpeech {
         guard !FileManager.default.fileExists(atPath: liveClaimed.path) else {
             throw SessionFixtureError(message: "removeDelivery(includeClaimed: true) did not delete claimed file")
         }
+
+        let actions: [KeyboardSession.Command.Action] = [
+            .start, .stop, .cancelRecording, .insert(claim), .completeInsertion(claim),
+        ]
+        for action in actions {
+            let sent = KeyboardSession.Command(ticket: UUID(), action: action)
+            try session.send(sent)
+            guard let decoded = session.command(), decoded.ticket == sent.ticket,
+                  actionsMatch(decoded.action, sent.action) else {
+                throw SessionFixtureError(message: "Command round trip changed the ticket or action for \(action)")
+            }
+        }
+
+        try session.publish(ready)
+        try session.send(.init(ticket: ready.ticket, action: .cancelRecording))
+        try session.writeDelivery("clear-queued", for: claim, expiresAt: 102.0)
+        try FileManager.default.copyItem(at: deliveryFile, to: liveClaimed)
+        try Data().write(to: directory.appendingPathComponent("keep.txt"))
+
+        let seededFiles = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        let expectedFiles = [
+            "session.json", "command.json", deliveryFile.lastPathComponent, liveClaimed.lastPathComponent,
+        ]
+        guard expectedFiles.allSatisfy(seededFiles.contains) else {
+            throw SessionFixtureError(message: "Could not seed all four session files before clear()")
+        }
+        session.clear()
+        let remaining = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        guard remaining == ["keep.txt"] else {
+            throw SessionFixtureError(message: "clear() should leave only keep.txt, found \(remaining.sorted())")
+        }
         print("Keyboard session fixture passed")
+    }
+
+    private static func actionsMatch(
+        _ decoded: KeyboardSession.Command.Action, _ sent: KeyboardSession.Command.Action
+    ) -> Bool {
+        switch (decoded, sent) {
+        case (.start, .start), (.stop, .stop), (.cancelRecording, .cancelRecording):
+            return true
+        case let (.insert(decodedClaim), .insert(sentClaim)),
+             let (.completeInsertion(decodedClaim), .completeInsertion(sentClaim)):
+            return decodedClaim == sentClaim
+        default:
+            return false
+        }
     }
 
     private static func claimedFiles(in directory: URL) -> [URL] {

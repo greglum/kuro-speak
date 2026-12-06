@@ -24,8 +24,8 @@ sh scripts/check-local-speech.sh
 3. **[Done - Wave 3]** In `scripts/check-local-speech.sh`, use one `awk` pass to find `// closure #1 in DictationMicrophone.makeTapBlock()`, require `// Isolation: nonisolated` on the next line, and reject `swift_task_isCurrentExecutor` in any closure block.
 4. **[Done - Wave 4]** In `project.yml`, set `CFBundleShortVersionString: $(MARKETING_VERSION)` and `CFBundleVersion: $(CURRENT_PROJECT_VERSION)` in both `info.properties` blocks for `PromptDictationMobile` and `PromptDictationKeyboard` so iOS plists match Mac (`0.1.0` / `1`).
 5. **[Done - Wave 5]** Raise the six bottom-row width constraints in `Keyboard/DictationKeyboard.swift:116` from `.defaultHigh` (750) to `UILayoutPriority(999)`. This puts them above the internal `UIStackView` constraints named `UISV-text-width-disambiguation` at priorities 950 to 955 on iOS 26.5.
-6. **[Ready for PR - Wave 7]** Clear pending Mac transcripts after 45 seconds, make `copy()` read the current transcript, and complete `isolated deinit` and termination cleanup in `Mac/PromptDictationMac.swift`. Document the limit in `README.md`.
-7. **[Queued - Wave 8]** Add runtime tests for `KeyboardSession.send(_:)`, `command()`, and `clear()` in `scripts/CheckLocalSpeech.swift`. Add deterministic configuration and privacy checks in `scripts/check-local-speech.sh`.
+6. **[Done - Wave 7]** Clear pending Mac transcripts after 45 seconds, make `copy()` read the current transcript, and complete `isolated deinit` and termination cleanup in `Mac/PromptDictationMac.swift`. Document the limit in `README.md`.
+7. **[Ready for PR - Wave 8]** Add runtime tests for `KeyboardSession.send(_:)`, `command()`, and `clear()` in `scripts/CheckLocalSpeech.swift`. Add deterministic configuration and privacy checks in `scripts/check-local-speech.sh`.
 8. **[Blocked external access]** Run `sh scripts/check-local-speech.sh --offline` in `.github/workflows/build.yml`. The active GitHub OAuth token lacks the `workflow` scope.
 
 ## Decision log
@@ -40,6 +40,7 @@ sh scripts/check-local-speech.sh
 - Wave 5 uses a one-line priority change. A rebuild would replace the existing row and globe toggle logic for a problem that one priority change fixes.
 - In the `41f0660` baseline audit, Gemini 4 Neon found that pending Mac transcripts could stay in memory indefinitely and that `isolated deinit` covered only the accessibility refresh and notification observers. The audit also identified gaps in keyboard session tests and configuration and privacy checks.
 - Wave 7 patches `MacDictation`, which already owns transcript delivery and session cleanup. A timer in that class covers every pending delivery path. A rebuild would replace the existing recording and insertion flow for changes limited to transcript retention and cleanup.
+- Wave 8 folds deterministic config and privacy checks into `scripts/check-local-speech.sh --offline` and extends `scripts/CheckLocalSpeech.swift`. The existing command now covers command persistence, cleanup, and config drift. Parsing YAML and plists and checking Swift tokens avoids separate scripts and brittle source regexes.
 - Stop-rule counter is `0 / 3` consecutive waves without a PR.
 
 ## Archived waves
@@ -77,7 +78,7 @@ Completed Waves 1 to 4 are archived verbatim in [docs/improvement-log-waves-1-4.
 
 ## Wave 7
 
-- Status is `ready for PR`.
+- Status is `merged`.
 - Branch is `wave/7-mac-pending-ttl-and-deinit`.
 
 ### Acceptance conditions
@@ -100,7 +101,37 @@ Completed Waves 1 to 4 are archived verbatim in [docs/improvement-log-waves-1-4.
 - `sh scripts/check-local-speech.sh` -> exit 0 (`Empty and silent recording fixtures passed`, `Local speech fixture passed`)
 - Swift 6 Mac TTL runtime probe (`$TMPDIR` temp copy with 150ms timer): `MAC_TTL_RUNTIME_PROBE_PASS (5/5)` (expiry clears `pendingText` and restores `canStart`, `copy()` after expiry is a no-op, stale timer cannot clear newer `pendingText`, `discard()` and `cleanupForTermination()` cancel the timer). Interactive menu bar UI and clipboard pasteboard write were not exercised.
 
+- PR link: https://github.com/greglum/kuro-speak/pull/9
+- Merge SHA: `6e7e494aaaa1c5fc7caf6a8586a8ef1e5dc6edf4`.
+- PR checks: `Build Apple apps` passed on PR #9 (`aa2c69a5863936c3b8dbefe7989a09b40cf49c91`) and on post-merge `main` push (`6e7e494aaaa1c5fc7caf6a8586a8ef1e5dc6edf4`).
+- Review: Gemini 4 Neon (`gemini-4-neon-high`) PASS, zero blocking or non-blocking defects.
+- What we learned: A `ContinuousClock` deadline, an `@ObservationIgnored` `UUID` token, and zero-argument `copy()` limit retention and prevent recording lockout while keeping `isolated deinit` free of `@Observable` mutations.
+
+## Wave 8
+
+- Status is `ready for PR`.
+- Branch is `wave/8-keyboard-session-tests-and-config-checks`.
+
+### Acceptance conditions
+
+1. The offline keyboard session fixture round-trips all five command actions and checks each ticket and any claim UUID. It also proves `clear()` removes the status, command, queued delivery, and claimed delivery files while preserving `keep.txt`.
+2. Before Swift compilation, the script checks App Group parity across both iOS targets, the Swift session, and any generated entitlements. It checks the shared bundle version settings and both targets' version references in YAML and any generated plists. It also checks that Mac pasteboard files reject `clearContents()` and require `.currentHostOnly` preparation when writing.
+3. In separate temp copies, an App Group mismatch in `project.yml`, version drift in a generated iOS plist, and a Mac pasteboard `clearContents()` call each cause `sh scripts/check-local-speech.sh --offline` to exit 1 with the affected file and line on stderr.
+4. `sh -n scripts/check-local-speech.sh`, `git diff --check`, and all six required checks exit 0. `scripts/CheckLocalSpeech.swift` stays under 400 lines. The Swift 6 SIL audio tap check and offline and online speech fixture behavior still pass.
+
+### Verification exit codes
+
+- `sh -n scripts/check-local-speech.sh` -> exit 0; `git diff --check` -> exit 0
+- `wc -l scripts/CheckLocalSpeech.swift scripts/check-local-speech.sh` -> `289` and `203` lines
+- `xcodegen generate --spec project.yml --project .` -> exit 0
+- `xcodebuild -project PromptDictation.xcodeproj -scheme PromptDictationMac -destination 'generic/platform=macOS' -quiet build CODE_SIGNING_ALLOWED=NO` -> exit 0
+- `xcodebuild -project PromptDictation.xcodeproj -scheme PromptDictationMobile -destination 'generic/platform=iOS Simulator' -quiet build CODE_SIGNING_ALLOWED=NO` -> exit 0
+- `xcodebuild -project PromptDictation.xcodeproj -scheme PromptDictationMobile -destination 'generic/platform=iOS' -quiet build CODE_SIGNING_ALLOWED=NO` -> exit 0
+- `sh scripts/check-local-speech.sh --offline` -> exit 0 (`Config and privacy checks passed`, `Audio tap isolation check passed`, `Recording cleanup fixture passed`, `Keyboard session fixture passed`)
+- `sh scripts/check-local-speech.sh` -> exit 0 (`Empty and silent recording fixtures passed`, `Local speech fixture passed`)
+- Temp-copy negative proofs (`$TMPDIR`): App Group mismatch -> exit 1 (`project.yml:38`), `project.yml` version drift -> exit 1 (`project.yml:44`), generated plist drift -> exit 1 (`Configuration/Mobile.plist:21`), Mac `clearContents()` -> exit 1 (`Mac/PromptDictationMac.swift:179`), missing `.currentHostOnly` -> exit 1 (`Mac/PromptDictationMac.swift:179`).
+
 - PR link: pending (opening next).
 - Merge SHA: pending.
 - PR checks: pending.
-- Review: Gemini 4 Neon (`gemini-4-neon-high`) PASS, zero blocking or non-blocking defects.
+- Review: Gemini 4 Neon (`gemini-4-neon-high`) PASS, zero blocking defects; applied two non-blocking polish fixes (`rglob("*.swift")` under `Mac/` and per-method `.currentHostOnly` pasteboard preparation check) and re-verified checks.
