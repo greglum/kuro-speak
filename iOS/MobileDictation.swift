@@ -11,6 +11,7 @@ final class MobileDictation {
     private var startup: UUID?
     private var ticket = UUID()
     private var delivery: KeyboardSession.Delivery?
+    private var deliveryText: String?
     private var deadline = ContinuousClock.now
     private var heartbeat: Task<Void, Never>?
     private var transcription: Task<Void, Never>?
@@ -99,8 +100,9 @@ final class MobileDictation {
         startup = nil
         session = nil
         lastDelivery = nil
-        let retained = (wasActive && preserveTranscript && !alreadyCompleted) ? (transcript ?? delivery?.text) : nil
+        let retained = (wasActive && preserveTranscript && !alreadyCompleted) ? (transcript ?? deliveryText) : nil
         delivery = nil
+        deliveryText = nil
         transport?.clear()
         microphone.deactivate()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -191,6 +193,7 @@ final class MobileDictation {
         } else {
             transcript = nil
             delivery = nil
+            deliveryText = nil
             message = nil
         }
     }
@@ -225,8 +228,10 @@ final class MobileDictation {
                     clearResult()
                 } else {
                     let unconfirmed = delivery
+                    if let claim = unconfirmed?.claim { transport.removeDelivery(for: claim) }
                     lastDelivery = unconfirmed.map { (ticket: ticket, claim: $0.claim) }
-                    transcript = unconfirmed?.text
+                    transcript = deliveryText
+                    deliveryText = nil
                     delivery = nil
                     message = "Insertion wasn’t confirmed. Check the draft before copying the transcript."
                     transition(to: .recovery, expiresIn: .seconds(45))
@@ -247,8 +252,15 @@ final class MobileDictation {
             case .cancelRecording: cancelRecording()
             case let .insert(claim):
                 if phase == .result, let transcript {
+                    do {
+                        try transport.writeDelivery(transcript, for: claim)
+                    } catch {
+                        end(message: "Could not communicate with the keyboard.", preserveTranscript: true)
+                        return false
+                    }
+                    deliveryText = transcript
                     self.transcript = nil
-                    delivery = .init(claim: claim, text: transcript, expiresAt: KeyboardSession.monotonicNow() + 2)
+                    delivery = .init(claim: claim, expiresAt: KeyboardSession.monotonicNow() + 2)
                     transition(to: .delivering, expiresIn: .seconds(2))
                 }
             case let .completeInsertion(claim):
@@ -259,10 +271,12 @@ final class MobileDictation {
     }
 
     private func clearResult() {
+        if let claim = delivery?.claim { transport?.removeDelivery(for: claim) }
         lastDelivery = nil
         recoveryTimer?.cancel()
         recoveryTimer = nil
         transcript = nil
+        deliveryText = nil
         delivery = nil
         message = nil
         if isActive { transition(to: .ready, expiresIn: .seconds(300)) }
@@ -276,7 +290,7 @@ final class MobileDictation {
             ))
             return true
         } catch {
-            end(message: "Could not communicate with the keyboard.")
+            end(message: "Could not communicate with the keyboard.", preserveTranscript: true)
             return false
         }
     }
