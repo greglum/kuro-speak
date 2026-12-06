@@ -12,6 +12,7 @@ final class DictationKeyboard: UIInputViewController {
 
     private let transport = KeyboardSession()
     private let controlsStack = UIStackView()
+    private let actionsStack = UIStackView()
     private let statusLabel = UILabel()
     private let dictateButton = UIButton(type: .system)
     private let cancelButton = UIButton(type: .system)
@@ -53,18 +54,19 @@ final class DictationKeyboard: UIInputViewController {
         statusLabel.adjustsFontForContentSizeCategory = true
         statusLabel.textColor = .secondaryLabel
         dictateButton.configuration = .filled()
+        dictateButton.configuration?.titleLineBreakMode = .byTruncatingTail
         cancelButton.configuration = .tinted()
+        cancelButton.configuration?.titleLineBreakMode = .byTruncatingTail
         cancelButton.configuration?.title = "Cancel"
         cancelButton.accessibilityLabel = "Cancel recording"
         configure(dictateButton, for: .dictate)
         configure(cancelButton, for: .cancel)
-        let actions = UIStackView(arrangedSubviews: [cancelButton, dictateButton])
-        actions.spacing = 8
-        actions.alignment = .center
+        actionsStack.addArrangedSubview(cancelButton)
+        actionsStack.addArrangedSubview(dictateButton)
+        actionsStack.spacing = 8
         controlsStack.addArrangedSubview(statusLabel)
-        controlsStack.addArrangedSubview(actions)
+        controlsStack.addArrangedSubview(actionsStack)
         controlsStack.spacing = 8
-        updateAdaptiveLayout()
         layout.addArrangedSubview(controlsStack)
         controlsStack.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
 
@@ -114,6 +116,10 @@ final class DictationKeyboard: UIInputViewController {
             comma.widthAnchor.constraint(equalTo: symbols.widthAnchor), period.widthAnchor.constraint(equalTo: symbols.widthAnchor),
             returnKey.widthAnchor.constraint(equalTo: symbols.widthAnchor, multiplier: 1.5), space.widthAnchor.constraint(greaterThanOrEqualTo: symbols.widthAnchor, multiplier: 2.2)
         ] { constraint.priority = UILayoutPriority(999); constraint.isActive = true }
+        updateAdaptiveLayout()
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitVerticalSizeClass.self]) { (self: Self, _) in
+            self.updateAdaptiveLayout()
+        }
         refreshKeys()
         refresh()
         updateReturnKeyTitle()
@@ -130,11 +136,16 @@ final class DictationKeyboard: UIInputViewController {
     }
 
     private func updateAdaptiveLayout() {
+        let compact = traitCollection.verticalSizeClass == .compact
         let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        controlsStack.axis = large ? .vertical : .horizontal
-        controlsStack.alignment = large ? .fill : .center
-        statusLabel.numberOfLines = large ? 0 : 2
-        rowHeightConstraints.forEach { $0.constant = traitCollection.verticalSizeClass == .compact ? 36 : 43 }
+        let stacked = large && !compact
+        controlsStack.maximumContentSizeCategory = compact ? .large : .accessibilityMedium
+        controlsStack.axis = stacked ? .vertical : .horizontal
+        controlsStack.alignment = stacked ? .fill : .center
+        actionsStack.axis = controlsStack.axis
+        actionsStack.alignment = controlsStack.alignment
+        statusLabel.numberOfLines = compact ? 1 : (large ? 3 : 2)
+        rowHeightConstraints.forEach { $0.constant = compact ? 36 : 43 }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -206,9 +217,14 @@ final class DictationKeyboard: UIInputViewController {
 
     private func key(_ title: String, label: String? = nil, action: @escaping @MainActor () -> Void) -> UIButton {
         let button = UIButton(type: .system)
-        button.configuration = .gray()
-        button.configuration?.contentInsets = .zero
-        button.configuration?.title = title
+        var config = UIButton.Configuration.gray()
+        config.contentInsets = .zero
+        config.title = title
+        config.titleLineBreakMode = .byTruncatingTail
+        button.configuration = config
+        button.maximumContentSizeCategory = .large
+        button.titleLabel?.adjustsFontSizeToFitWidth = true
+        button.titleLabel?.minimumScaleFactor = 0.75
         if let label { button.accessibilityLabel = label }
         button.accessibilityTraits.insert(.keyboardKey)
         button.addAction(UIAction { _ in action() }, for: .touchUpInside)
