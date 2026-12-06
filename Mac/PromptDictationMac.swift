@@ -21,8 +21,8 @@ struct PromptDictationMac: App {
             if dictation.isRecording {
                 Button("Finish Recording") { dictation.toggle(from: .menu) }
             }
-            if let result = dictation.pendingText {
-                Button("Copy Transcript") { dictation.copy(result) }
+            if dictation.pendingText != nil {
+                Button("Copy Transcript") { dictation.copy() }
                 Button("Discard Transcript") { dictation.discard() }
             }
             if !dictation.accessibilityEnabled {
@@ -61,6 +61,8 @@ final class MacDictation {
     private var processing: Task<Void, Never>?
     private var processingURL: URL?
     private var accessibilityRefresh: Task<Void, Never>?
+    @ObservationIgnored private var pendingTimer: Task<Void, Never>?
+    @ObservationIgnored private var pendingToken: UUID?
     private var observers: [(NotificationCenter, any NSObjectProtocol)] = []
     private var prepared = false
 
@@ -112,6 +114,12 @@ final class MacDictation {
 
     isolated deinit {
         accessibilityRefresh?.cancel()
+        preparation?.cancel()
+        limit?.cancel()
+        processing?.cancel()
+        pendingTimer?.cancel()
+        microphone.deactivate()
+        if let processingURL { try? FileManager.default.removeItem(at: processingURL) }
         for (center, token) in observers { center.removeObserver(token) }
     }
 
@@ -142,20 +150,42 @@ final class MacDictation {
         }
     }
 
-    func copy(_ text: String) {
+    private func clearPending(status newStatus: String? = nil) {
+        pendingTimer?.cancel()
+        pendingTimer = nil
+        pendingToken = nil
+        pendingText = nil
+        if let newStatus { status = newStatus }
+    }
+
+    private func retainPending(_ text: String, status newStatus: String) {
+        pendingTimer?.cancel()
+        let token = UUID()
+        pendingToken = token
+        pendingText = text
+        status = newStatus
+
+        let deadline = ContinuousClock.now.advanced(by: .seconds(45))
+        pendingTimer = Task { [weak self] in
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            guard !Task.isCancelled, let self, self.pendingToken == token else { return }
+            self.clearPending(status: "Transcript cleared after 45 seconds.")
+        }
+    }
+
+    func copy() {
+        guard let text = pendingText else { return }
         let clipboard = NSPasteboard.general
         clipboard.prepareForNewContents(with: .currentHostOnly)
         if clipboard.setString(text, forType: .string) {
-            pendingText = nil
-            status = "Transcript copied"
+            clearPending(status: "Transcript copied")
         } else {
             status = "Could not copy the transcript."
         }
     }
 
     func discard() {
-        pendingText = nil
-        status = "Ready"
+        clearPending(status: "Ready")
     }
 
     func cancel() {
@@ -167,6 +197,7 @@ final class MacDictation {
     func cleanupForTermination() {
         accessibilityRefresh?.cancel()
         accessibilityRefresh = nil
+        clearPending()
         resetSession()
     }
 
@@ -281,14 +312,11 @@ final class MacDictation {
             case .pasteRequested:
                 status = "Paste requested. Transcript is on the clipboard."
             case .clipboardOnly:
-                pendingText = text
-                status = "Destination changed. Transcript is on this Mac’s clipboard."
+                retainPending(text, status: "Destination changed. Transcript is on this Mac’s clipboard.")
             case .manualCopy:
-                pendingText = text
-                status = "Transcript ready to copy"
+                retainPending(text, status: "Transcript ready to copy")
             case .unconfirmed:
-                pendingText = text
-                status = "Check the destination before copying the transcript."
+                retainPending(text, status: "Check the destination before copying the transcript.")
             }
         } catch {
             guard phase == .processing(attempt), !Task.isCancelled else { return }
