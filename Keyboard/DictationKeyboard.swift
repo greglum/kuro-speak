@@ -1,6 +1,8 @@
 import UIKit
 
 final class DictationKeyboard: UIInputViewController {
+    private enum Control: Hashable { case dictate, cancel }
+
     private struct InsertionRequest {
         let claim = UUID()
         let document: UUID
@@ -11,12 +13,13 @@ final class DictationKeyboard: UIInputViewController {
     private let transport = KeyboardSession()
     private let statusLabel = UILabel()
     private let dictateButton = UIButton(type: .system)
+    private let cancelButton = UIButton(type: .system)
     private var shift = false
     private var numbers = false
     private var keys: [(button: UIButton, letter: String, alternate: String)] = []
     private var poller: Task<Void, Never>?
     private var displayedTicket: UUID?
-    private var pressedTicket: UUID?
+    private var pressedTickets: [Control: UUID] = [:]
     private var requested: (ticket: UUID, until: ContinuousClock.Instant)?
     private var pendingInsertion: InsertionRequest?
     private var isVisible = false
@@ -43,17 +46,14 @@ final class DictationKeyboard: UIInputViewController {
         statusLabel.textColor = .secondaryLabel
         statusLabel.numberOfLines = 2
         dictateButton.configuration = .filled()
-        dictateButton.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            pressedTicket = displayedTicket
-        }, for: .touchDown)
-        dictateButton.addAction(UIAction { [weak self] _ in self?.pressedTicket = nil }, for: [.touchCancel, .touchUpOutside])
-        dictateButton.addAction(UIAction { [weak self] _ in self?.dictate() }, for: .touchUpInside)
-        let controls = UIStackView(arrangedSubviews: [statusLabel, dictateButton])
+        cancelButton.configuration = .tinted()
+        cancelButton.configuration?.title = "Cancel"
+        cancelButton.accessibilityLabel = "Cancel recording"
+        configure(dictateButton, for: .dictate)
+        configure(cancelButton, for: .cancel)
+        let controls = UIStackView(arrangedSubviews: [statusLabel, cancelButton, dictateButton])
         controls.spacing = 8
         controls.alignment = .center
-        dictateButton.setContentHuggingPriority(.required, for: .horizontal)
-        dictateButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         layout.addArrangedSubview(controls)
         controls.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
 
@@ -125,8 +125,19 @@ final class DictationKeyboard: UIInputViewController {
         isVisible = false
         poller?.cancel()
         poller = nil
-        pressedTicket = nil
+        pressedTickets.removeAll()
         pendingInsertion = nil
+    }
+
+    private func configure(_ button: UIButton, for control: Control) {
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        button.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            pressedTickets[control] = displayedTicket
+        }, for: .touchDown)
+        button.addAction(UIAction { [weak self] _ in self?.pressedTickets[control] = nil }, for: [.touchCancel, .touchUpOutside])
+        button.addAction(UIAction { [weak self] _ in self?.perform(control) }, for: .touchUpInside)
     }
 
     private func key(_ title: String, action: @escaping @MainActor () -> Void) -> UIButton {
@@ -198,8 +209,8 @@ final class DictationKeyboard: UIInputViewController {
         requested = nil
         displayedTicket = status.ticket
         switch status.phase {
-        case .ready: show("Microphone session active", button: "Dictate", symbol: "mic.fill")
-        case .recording: show("Recording…", button: "Finish", symbol: "stop.fill")
+        case .ready: show(status.message ?? "Microphone session active", button: "Dictate", symbol: "mic.fill")
+        case .recording: show("Recording…", button: "Finish", symbol: "stop.fill", canCancel: true)
         case .processing: show("Transcribing…", button: "Wait", enabled: false)
         case .result: show("Transcript ready", button: "Insert")
         case .delivering: show("Finishing keyboard insertion…", button: "Wait", enabled: false)
@@ -208,9 +219,8 @@ final class DictationKeyboard: UIInputViewController {
         }
     }
 
-    private func dictate() {
-        let intendedTicket = pressedTicket ?? displayedTicket
-        pressedTicket = nil
+    private func perform(_ control: Control) {
+        let intendedTicket = pressedTickets.removeValue(forKey: control) ?? displayedTicket
         // A delayed tap should never perform the next phase's action.
         guard hasFullAccess, let transport, let status = transport.status(),
               intendedTicket == status.ticket, displayedTicket == status.ticket else {
@@ -219,15 +229,16 @@ final class DictationKeyboard: UIInputViewController {
         }
         let action: KeyboardSession.Command.Action
         var insertion: InsertionRequest?
-        switch status.phase {
-        case .ready, .failed: action = .start
-        case .recording: action = .stop
-        case .result:
+        switch (control, status.phase) {
+        case (.cancel, .recording): action = .cancelRecording
+        case (.dictate, .ready), (.dictate, .failed): action = .start
+        case (.dictate, .recording): action = .stop
+        case (.dictate, .result):
             guard isVisible, view.window != nil else { return }
             let request = InsertionRequest(document: textDocumentProxy.documentIdentifier, resultTicket: status.ticket)
             insertion = request
             action = .insert(request.claim)
-        case .processing, .delivering, .recovery: return
+        default: return
         }
         do {
             try transport.send(.init(ticket: status.ticket, action: action))
@@ -239,11 +250,12 @@ final class DictationKeyboard: UIInputViewController {
         }
     }
 
-    private func show(_ text: String, button: String, enabled: Bool = true, symbol: String? = nil) {
+    private func show(_ text: String, button: String, enabled: Bool = true, symbol: String? = nil, canCancel: Bool = false) {
         statusLabel.text = text
         dictateButton.configuration?.title = button
         dictateButton.configuration?.image = symbol.flatMap { UIImage(systemName: $0) }
         dictateButton.configuration?.imagePadding = 6
         dictateButton.isEnabled = enabled
+        cancelButton.isHidden = !canCancel
     }
 }

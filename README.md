@@ -4,11 +4,11 @@ On-device English dictation for Mac, iPhone, and iPad. Speak into messages, docu
 
 ## Mac
 
-Press Control–Option–Space to start, then press it again to finish. The menu bar icon tracks recording and transcription. Grant microphone permission, then enable Accessibility from the app menu for insertion. The app rechecks the original field and selection before attempting insertion. If direct insertion is unavailable and the clipboard has stayed the same, it asks the original app to paste. If delivery is unsafe or uncertain, use **Copy Transcript** in the menu. Clipboard output stays on this Mac. Send the prompt yourself when it is ready.
+Press Control–Option–Space to start, then press it again to finish. The menu bar icon tracks recording and transcription. Choose **Cancel Recording** to stop preparation or discard the current recording. If the shortcut is unavailable, use **Record to Copy** in the menu, then finish and copy the transcript. Grant microphone permission, then enable Accessibility from the app menu for insertion. The app rechecks the original field and selection before attempting insertion. If direct insertion is unavailable and the clipboard has stayed the same, it asks the original app to paste. If delivery is unsafe or uncertain, use **Copy Transcript** in the menu. Clipboard output stays on this Mac. Send the prompt yourself when it is ready.
 
 ## iPhone and iPad
 
-In **Settings → General → Keyboard → Keyboards**, add Kuro Speak and enable **Allow Full Access**. Open Kuro Speak and choose **Start Keyboard Session**. Switch to a supported text field and choose Kuro Speak using the globe key. Tap **Dictate**, **Finish**, then **Insert**. The keyboard works as a basic English keyboard between dictations.
+In **Settings → General → Keyboard → Keyboards**, add Kuro Speak and enable **Allow Full Access**. Open Kuro Speak and choose **Start Keyboard Session**. Switch to a supported text field and choose Kuro Speak using the globe key. Tap **Dictate**, **Finish**, then **Insert**. Use **Cancel** in the keyboard to discard an utterance while keeping the session active. The keyboard works as a basic English keyboard between dictations.
 
 The app owns the microphone. iOS shows microphone use while the session is active. Use **End Keyboard Session** to release it immediately. Idle sessions end after five minutes. Calls and other audio interruptions can end the session. iOS uses the system keyboard for secure fields, and individual apps can disable third-party keyboards.
 

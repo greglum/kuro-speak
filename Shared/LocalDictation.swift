@@ -124,6 +124,14 @@ final class DictationMicrophone {
         }
     }
 
+    func discardRecording() throws {
+        guard let fileURL else { throw DictationError.emptyRecording }
+        // Closing releases the writer even if it reports an error from an earlier buffer.
+        try? recording.close()
+        try FileManager.default.removeItem(at: fileURL)
+        self.fileURL = nil
+    }
+
     private func removeAbandonedRecordings() {
         let manager = FileManager.default
         guard let files = try? manager.contentsOfDirectory(

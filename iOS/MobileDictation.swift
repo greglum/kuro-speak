@@ -121,6 +121,17 @@ final class MobileDictation {
         }
     }
 
+    private func cancelRecording() {
+        guard phase == .recording else { return }
+        do {
+            try microphone.discardRecording()
+            message = "Recording canceled."
+            transition(to: .ready, expiresIn: .seconds(300))
+        } catch {
+            end(message: "Could not discard the recording. Start a new session when ready.")
+        }
+    }
+
     func discard() {
         guard phase == .result || phase == .recovery else { return }
         clearResult()
@@ -141,9 +152,15 @@ final class MobileDictation {
             end(message: "The microphone stopped. Start a new session when ready.")
             return false
         }
+        let command = transport.command()
         if ContinuousClock.now >= deadline {
             switch phase {
-            case .recording: stop()
+            case .recording:
+                if let command, command.ticket == ticket, case .cancelRecording = command.action {
+                    cancelRecording()
+                } else {
+                    stop()
+                }
             case .result, .recovery: clearResult()
             case .delivering:
                 transcript = delivery?.text
@@ -155,10 +172,11 @@ final class MobileDictation {
                 return false
             }
         }
-        if let command = transport.command(), command.ticket == ticket {
+        if let command, command.ticket == ticket {
             switch command.action {
             case .start: start()
             case .stop: stop()
+            case .cancelRecording: cancelRecording()
             case let .insert(claim):
                 if phase == .result, let transcript {
                     self.transcript = nil

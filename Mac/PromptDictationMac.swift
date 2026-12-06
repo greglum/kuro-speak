@@ -11,7 +11,17 @@ struct PromptDictationMac: App {
     var body: some Scene {
         MenuBarExtra("Kuro Speak", systemImage: dictation.symbol) {
             Text(dictation.status)
-            Text("⌃⌥Space to start or stop")
+            if let shortcutError = dictation.shortcutError {
+                Text(shortcutError)
+            } else {
+                Text("⌃⌥Space to start or stop")
+            }
+            if dictation.canStart {
+                Button("Record to Copy") { dictation.toggle(from: .menu) }
+            }
+            if dictation.isRecording {
+                Button("Finish Recording") { dictation.toggle(from: .menu) }
+            }
             if let result = dictation.pendingText {
                 Button("Copy Transcript") { dictation.copy(result) }
                 Button("Discard Transcript") { dictation.discard() }
@@ -19,7 +29,7 @@ struct PromptDictationMac: App {
             if !dictation.accessibilityEnabled {
                 Button("Enable Insertion in Other Apps") { dictation.requestAccessibility() }
             }
-            if dictation.isRecording {
+            if dictation.canCancel {
                 Button("Cancel Recording") { dictation.cancel() }
             }
             Divider()
@@ -32,17 +42,25 @@ struct PromptDictationMac: App {
 @MainActor
 @Observable
 final class MacDictation {
-    private enum Phase { case idle, preparing, recording, processing }
+    enum Trigger { case shortcut, menu }
+    private enum Phase: Equatable { case idle, preparing(UUID), recording, processing }
     private var phase = Phase.idle
     private let microphone = DictationMicrophone()
     private var hotKey: DictationHotKey?
     private var destination: InsertionTarget?
+    private var preparation: Task<Void, Never>?
     private var limit: Task<Void, Never>?
     private var prepared = false
 
     private(set) var status = "Ready"
     private(set) var pendingText: String?
+    private(set) var shortcutError: String?
+    var canStart: Bool { phase == .idle && pendingText == nil }
     var isRecording: Bool { phase == .recording }
+    var canCancel: Bool {
+        if case .preparing = phase { return true }
+        return isRecording
+    }
     var accessibilityEnabled: Bool { AXIsProcessTrusted() }
     var symbol: String {
         switch phase {
@@ -54,9 +72,9 @@ final class MacDictation {
 
     init() {
         do {
-            hotKey = try DictationHotKey { [weak self] in self?.toggle() }
+            hotKey = try DictationHotKey { [weak self] in self?.toggle(from: .shortcut) }
         } catch {
-            status = error.localizedDescription
+            shortcutError = error.localizedDescription
         }
     }
 
@@ -83,6 +101,8 @@ final class MacDictation {
     }
 
     func cancel() {
+        preparation?.cancel()
+        preparation = nil
         limit?.cancel()
         limit = nil
         microphone.deactivate()
@@ -91,35 +111,41 @@ final class MacDictation {
         status = "Recording canceled"
     }
 
-    private func toggle() {
+    func toggle(from trigger: Trigger) {
         switch phase {
         case .idle:
-            guard pendingText == nil else {
+            guard canStart else {
                 status = "Copy or discard the previous transcript in the menu."
                 return
             }
-            destination = InsertionTarget.current()
-            phase = .preparing
+            destination = trigger == .shortcut ? InsertionTarget.current() : nil
+            let attempt = UUID()
+            phase = .preparing(attempt)
             status = "Preparing microphone and English model…"
-            Task { await start() }
+            preparation = Task { await start(attempt) }
+        case .preparing:
+            cancel()
         case .recording:
             finish()
-        case .preparing, .processing:
+        case .processing:
             break
         }
     }
 
-    private func start() async {
+    private func start(_ attempt: UUID) async {
+        guard phase == .preparing(attempt) else { return }
         do {
-            guard await AVCaptureDevice.requestAccess(for: .audio) else {
-                throw DictationError.microphoneDenied
-            }
+            let allowed = await AVCaptureDevice.requestAccess(for: .audio)
+            guard phase == .preparing(attempt) else { return }
+            guard allowed else { throw DictationError.microphoneDenied }
             if !prepared {
                 try await LocalSpeech.prepare()
+                guard phase == .preparing(attempt) else { return }
                 prepared = true
             }
             try microphone.activate()
             try microphone.begin()
+            preparation = nil
             phase = .recording
             status = "Recording"
             limit = Task { [weak self] in
@@ -128,6 +154,7 @@ final class MacDictation {
                 self?.finish()
             }
         } catch {
+            guard phase == .preparing(attempt) else { return }
             cancel()
             status = error.localizedDescription
         }

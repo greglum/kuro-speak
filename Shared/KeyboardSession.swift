@@ -21,7 +21,7 @@ struct KeyboardSession {
 
     struct Command: Codable {
         enum Action: Codable {
-            case start, stop
+            case start, stop, cancelRecording
             case insert(UUID)
             case completeInsertion(UUID)
         }

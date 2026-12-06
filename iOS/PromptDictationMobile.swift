@@ -11,17 +11,23 @@ struct PromptDictationMobile: App {
                 Form {
                     Section("Keyboard session") {
                         if dictation.isStarting {
-                            ProgressView("Preparing on-device English dictation…")
+                            ProgressView("Preparing dictation…")
                         } else if dictation.isActive {
-                            Label("Session active", systemImage: "mic.fill")
-                            Text("Switch to Kuro Speak in another app and tap the mic. The microphone stays active until the session ends.")
+                            Label("Microphone active", systemImage: "mic.fill")
+                                .font(.headline)
+                            Text("Dictate here or switch to the Kuro Speak keyboard in another app. The microphone stays on while this session is active.")
                             Button("End Keyboard Session", role: .destructive) { dictation.end() }
                         } else {
-                            Button("Start Keyboard Session") { Task { await dictation.enable() } }
+                            Button("Start Keyboard Session", systemImage: "mic") {
+                                Task { await dictation.enable() }
+                            }
+                            .fontWeight(.bold)
+                            .foregroundStyle(.primary)
+                            Text("Dictate here or use the Kuro Speak keyboard in another app.")
                         }
 
                         if let message = dictation.message {
-                            Text(message).foregroundStyle(.secondary)
+                            Text(message)
                         }
                     }
 
@@ -30,8 +36,10 @@ struct PromptDictationMobile: App {
                             switch dictation.phase {
                             case .ready, .failed:
                                 Button("Start Recording", systemImage: "mic") { dictation.start() }
+                                    .fontWeight(.bold)
                             case .recording:
                                 Button("Finish Recording", systemImage: "stop.circle") { dictation.stop() }
+                                    .fontWeight(.bold)
                             case .processing:
                                 ProgressView("Transcribing…")
                             case .result, .recovery:
@@ -46,10 +54,20 @@ struct PromptDictationMobile: App {
                         }
                     }
 
-                    Section("Keyboard setup") {
-                        Text("Go to Settings → General → Keyboard → Keyboards. Add Kuro Speak, then turn on Allow Full Access so the keyboard can communicate with this app.")
-                        Text("English speech is processed on this device. The first session may download Apple’s speech model.")
-                            .foregroundStyle(.secondary)
+                    Section("Keyboard setup for other apps") {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Add the keyboard").font(.headline)
+                            Text("In Settings → General → Keyboard → Keyboards, tap Add New Keyboard and choose Kuro Speak.")
+                        }
+                        .accessibilityElement(children: .combine)
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Allow Full Access").font(.headline)
+                            Text("Tap Kuro Speak in the keyboard list and turn on Allow Full Access to connect the keyboard to this app.")
+                        }
+                        .accessibilityElement(children: .combine)
+
+                        Text("English dictation stays on this device, with no saved history. The first session may download Apple’s speech model.")
                     }
                 }
                 .navigationTitle("Kuro Speak")
