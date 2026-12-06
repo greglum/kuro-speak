@@ -19,19 +19,28 @@ final class MobileDictation {
     private var startupTask: Task<Void, Never>?
     private var recoveryTimer: Task<Void, Never>?
     private var lastDelivery: (ticket: UUID, claim: UUID)?
-    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    private var backgroundTask: (id: UIBackgroundTaskIdentifier, job: UUID)?
     private var prepared = false
 
     private(set) var phase = KeyboardSession.Phase.ready
     var isStarting: Bool { startup != nil || startupTask != nil }
     var isActive: Bool { session != nil }
     var isFinishingTranscription: Bool { !isActive && transcription != nil }
+    var hasPendingRecovery: Bool { !isActive && (transcript != nil || transcription != nil) }
+    var canStartSession: Bool { !isStarting && !isActive && !hasPendingRecovery }
     private(set) var transcript: String?
     private(set) var message: String?
 
     init() {
         transport?.clear()
         configureMicrophone()
+    }
+
+    isolated deinit {
+        startupTask?.cancel()
+        heartbeat?.cancel()
+        clearRecoveryTimer()
+        clearTranscription()
     }
 
     private func configureMicrophone() {
@@ -41,12 +50,12 @@ final class MobileDictation {
     }
 
     func beginEnabling() {
-        guard !isStarting, !isActive else { return }
+        guard canStartSession else { return }
         startupTask = Task { await enable() }
     }
 
     func enable() async {
-        guard startup == nil, !isActive else { return }
+        guard startup == nil, !isActive, !hasPendingRecovery else { return }
         let attempt = UUID()
         startup = attempt
         message = nil
@@ -75,12 +84,8 @@ final class MobileDictation {
             try audio.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .allowBluetoothHFP, .allowBluetoothA2DP])
             try audio.setActive(true)
             try microphone.activate()
-            endBackgroundTask()
-            recoveryTimer?.cancel()
-            recoveryTimer = nil
-            transcription?.cancel()
-            transcription = nil
-            transcriptionID = nil
+            clearRecoveryTimer()
+            clearTranscription()
             transcript = nil
             message = nil
             session = UUID()
@@ -100,33 +105,18 @@ final class MobileDictation {
     func end(message: String? = nil, preserveTranscript: Bool = false) {
         guard isActive || isStarting else { return }
         let wasActive = isActive
-        let keepTranscription = (!wasActive && transcription != nil) ||
-            (wasActive && preserveTranscript && phase == .processing && transcription != nil)
-        let alreadyCompleted: Bool
-        if wasActive, phase == .delivering, let delivery, let command = transport?.command(),
-           command.ticket == ticket, case let .completeInsertion(claim) = command.action,
-           claim == delivery.claim {
-            alreadyCompleted = true
-        } else {
-            alreadyCompleted = false
-        }
+        let keepTranscription = wasActive && preserveTranscript && phase == .processing && transcription != nil
+        let alreadyCompleted = wasActive && phase == .delivering && completes(transport?.command(), ticket: ticket, claim: delivery?.claim)
         startupTask?.cancel()
         startupTask = nil
         heartbeat?.cancel()
         heartbeat = nil
-        if keepTranscription {
-            if backgroundTask == .invalid {
-                backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "FinishTranscription") { [weak self] in
-                    Task { @MainActor [weak self] in
-                        self?.expireBackgroundTranscription()
-                    }
-                }
-            }
-        } else {
-            transcription?.cancel()
-            transcription = nil
-            transcriptionID = nil
-            endBackgroundTask()
+        var endMessage = message
+        if keepTranscription, let job = transcriptionID, !beginBackgroundTranscription(for: job) {
+            clearTranscription()
+            endMessage = "Transcription stopped in the background. Start a new session when ready."
+        } else if !keepTranscription {
+            clearTranscription()
         }
         startup = nil
         session = nil
@@ -138,17 +128,28 @@ final class MobileDictation {
         microphone.deactivate()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         phase = .ready
-        self.message = message
+        self.message = endMessage
         guard wasActive else { return }
-        recoveryTimer?.cancel()
-        recoveryTimer = nil
+        clearRecoveryTimer()
         transcript = nil
         if let retained { retainTranscript(retained) }
     }
 
+    private func clearRecoveryTimer() {
+        recoveryTimer?.cancel()
+        recoveryTimer = nil
+    }
+
+    private func clearTranscription() {
+        transcription?.cancel()
+        transcription = nil
+        transcriptionID = nil
+        endBackgroundTask()
+    }
+
     private func retainTranscript(_ text: String, message: String? = nil) {
         if let message { self.message = message }
-        recoveryTimer?.cancel()
+        clearRecoveryTimer()
         recoveryTimer = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(45)) } catch { return }
             guard !Task.isCancelled else { return }
@@ -161,20 +162,31 @@ final class MobileDictation {
         guard !isActive else { return }
         transcript = nil
         recoveryTimer = nil
+        message = "Transcript cleared after 45 seconds."
     }
 
-    private func expireBackgroundTranscription() {
-        transcription?.cancel()
-        transcription = nil
-        transcriptionID = nil
-        message = "Transcription stopped in the background. Start a new session when ready."
+    private func beginBackgroundTranscription(for job: UUID) -> Bool {
+        if backgroundTask?.job == job { return true }
         endBackgroundTask()
+        let id = UIApplication.shared.beginBackgroundTask(withName: "FinishTranscription") { [weak self] in
+            self?.expireBackgroundTranscription(for: job)
+        }
+        guard id != .invalid else { return UIApplication.shared.applicationState != .background }
+        backgroundTask = (id, job)
+        return true
     }
 
-    private func endBackgroundTask() {
-        guard backgroundTask != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(backgroundTask)
-        backgroundTask = .invalid
+    private func expireBackgroundTranscription(for job: UUID) {
+        endBackgroundTask(for: job)
+        guard !isActive, transcriptionID == job else { return }
+        clearTranscription()
+        message = "Transcription stopped in the background. Start a new session when ready."
+    }
+
+    private func endBackgroundTask(for job: UUID? = nil) {
+        guard let task = backgroundTask, job == nil || task.job == job else { return }
+        UIApplication.shared.endBackgroundTask(task.id)
+        backgroundTask = nil
     }
 
     func mediaServicesReset() {
@@ -188,8 +200,8 @@ final class MobileDictation {
         do {
             try microphone.begin()
             message = nil
-            recoveryTimer?.cancel()
-            recoveryTimer = nil
+            clearRecoveryTimer()
+            transport?.sweepExpiredDeliveries()
             transcript = nil
             transition(to: .recording, expiresIn: .seconds(180))
             _ = publishStatus()
@@ -202,17 +214,22 @@ final class MobileDictation {
         guard let session, phase == .recording else { return }
         do {
             let url = try microphone.finish()
-            transition(to: .processing, expiresIn: .seconds(45))
+            transition(to: .processing, expiresIn: .seconds(120))
             let job = UUID()
             transcriptionID = job
+            _ = beginBackgroundTranscription(for: job)
             transcription = Task {
-                defer { try? FileManager.default.removeItem(at: url) }
+                defer {
+                    try? FileManager.default.removeItem(at: url)
+                    if self.transcriptionID == job {
+                        self.transcription = nil
+                        self.transcriptionID = nil
+                    }
+                    self.endBackgroundTask(for: job)
+                }
                 do {
                     let text = try await LocalSpeech.transcribe(url)
                     guard self.transcriptionID == job, !Task.isCancelled else { return }
-                    transcription = nil
-                    transcriptionID = nil
-                    endBackgroundTask()
                     if self.session == session {
                         transcript = text
                         transition(to: .result, expiresIn: .seconds(45))
@@ -222,9 +239,6 @@ final class MobileDictation {
                     }
                 } catch {
                     guard self.transcriptionID == job, !Task.isCancelled else { return }
-                    transcription = nil
-                    transcriptionID = nil
-                    endBackgroundTask()
                     if self.session == session {
                         message = error.localizedDescription
                         transition(to: .failed, expiresIn: .seconds(300))
@@ -255,10 +269,7 @@ final class MobileDictation {
     func cancelTranscription() {
         let processing = isActive && phase == .processing
         guard processing || isFinishingTranscription else { return }
-        transcription?.cancel()
-        transcription = nil
-        transcriptionID = nil
-        endBackgroundTask()
+        clearTranscription()
         message = "Transcription canceled."
         guard processing else { return }
         transition(to: .ready, expiresIn: .seconds(300))
@@ -271,17 +282,9 @@ final class MobileDictation {
             message = nil
         }
         guard transcript != nil else { return }
-        recoveryTimer?.cancel()
-        recoveryTimer = nil
-        if isActive, phase == .result || phase == .recovery {
-            clearResult()
-            _ = publishStatus()
-        } else {
-            transcript = nil
-            delivery = nil
-            deliveryText = nil
-            message = nil
-        }
+        let publish = isActive && (phase == .result || phase == .recovery)
+        clearResult()
+        if publish { _ = publishStatus() }
     }
 
     func copy() {
@@ -307,10 +310,9 @@ final class MobileDictation {
                 } else {
                     stop()
                 }
-            case .result, .recovery: clearResult()
+            case .result, .recovery: clearResult(message: "Transcript cleared after 45 seconds.")
             case .delivering:
-                if let command, command.ticket == ticket, case let .completeInsertion(claim) = command.action,
-                   delivery?.claim == claim {
+                if completes(command, ticket: ticket, claim: delivery?.claim) {
                     clearResult()
                 } else {
                     let unconfirmed = delivery
@@ -322,13 +324,15 @@ final class MobileDictation {
                     message = "Insertion wasn’t confirmed. Check the draft before copying the transcript."
                     transition(to: .recovery, expiresIn: .seconds(45))
                 }
+            case .processing:
+                end(message: "Session timed out while transcribing.", preserveTranscript: true)
+                return false
             default:
                 end(message: "Keyboard session ended. Start a new session to dictate.")
                 return false
             }
         }
-        if phase == .recovery, let command, let last = lastDelivery, command.ticket == last.ticket,
-           case let .completeInsertion(claim) = command.action, claim == last.claim {
+        if phase == .recovery, let last = lastDelivery, completes(command, ticket: last.ticket, claim: last.claim) {
             clearResult()
         }
         if let command, command.ticket == ticket {
@@ -338,15 +342,16 @@ final class MobileDictation {
             case .cancelRecording: cancelRecording()
             case let .insert(claim):
                 if phase == .result, let transcript {
+                    let expiresAt = KeyboardSession.monotonicNow() + 2
                     do {
-                        try transport.writeDelivery(transcript, for: claim)
+                        try transport.writeDelivery(transcript, for: claim, expiresAt: expiresAt)
                     } catch {
                         end(message: "Could not communicate with the keyboard.", preserveTranscript: true)
                         return false
                     }
                     deliveryText = transcript
                     self.transcript = nil
-                    delivery = .init(claim: claim, expiresAt: KeyboardSession.monotonicNow() + 2)
+                    delivery = .init(claim: claim, expiresAt: expiresAt)
                     transition(to: .delivering, expiresIn: .seconds(2))
                 }
             case let .completeInsertion(claim):
@@ -356,15 +361,20 @@ final class MobileDictation {
         return publishStatus()
     }
 
-    private func clearResult() {
-        if let claim = delivery?.claim { transport?.removeDelivery(for: claim) }
+    private func completes(_ command: KeyboardSession.Command?, ticket: UUID, claim: UUID?) -> Bool {
+        guard let command, command.ticket == ticket, case let .completeInsertion(completed) = command.action else { return false }
+        return completed == claim
+    }
+
+    private func clearResult(message: String? = nil) {
+        if let claim = delivery?.claim ?? lastDelivery?.claim { transport?.removeDelivery(for: claim, includeClaimed: true) }
+        transport?.sweepExpiredDeliveries()
         lastDelivery = nil
-        recoveryTimer?.cancel()
-        recoveryTimer = nil
+        clearRecoveryTimer()
         transcript = nil
         deliveryText = nil
         delivery = nil
-        message = nil
+        self.message = message
         if isActive { transition(to: .ready, expiresIn: .seconds(300)) }
     }
 

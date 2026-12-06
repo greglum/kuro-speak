@@ -32,8 +32,11 @@ struct PromptDictationMobile: App {
                                 dictation.beginEnabling()
                             }
                             .fontWeight(.bold)
-                            .foregroundStyle(.primary)
-                            Text("Dictate here or use the Kuro Speak keyboard in another app.")
+                            .foregroundStyle(dictation.canStartSession ? .primary : .secondary)
+                            .disabled(!dictation.canStartSession)
+                            Text(dictation.hasPendingRecovery
+                                ? "Finish, copy, or discard the recovered transcript below before starting a new session."
+                                : "Dictate here or use the Kuro Speak keyboard in another app.")
                         }
 
                         if let message = dictation.message {
@@ -62,7 +65,7 @@ struct PromptDictationMobile: App {
                         }
                     }
 
-                    if !dictation.isActive, dictation.isFinishingTranscription || dictation.transcript != nil {
+                    if dictation.hasPendingRecovery {
                         Section("Recovered transcript") {
                             if dictation.isFinishingTranscription {
                                 ProgressView("Finishing transcription…")
