@@ -33,22 +33,29 @@ enum LocalSpeech {
     }
 
     static func transcribe(_ url: URL) async throws -> String {
+        let audio = try AVAudioFile(forReading: url)
+        guard audio.length > 0 else { throw DictationError.emptyRecording }
         let transcriber = try transcriber()
         let analyzer = SpeechAnalyzer(modules: [transcriber])
-        let audio = try AVAudioFile(forReading: url)
-        async let transcript = collect(from: transcriber)
-        do {
-            if let lastSample = try await analyzer.analyzeSequence(from: audio) {
+        let collector = Task { try await collect(from: transcriber) }
+        defer { collector.cancel() }
+        return try await withTaskCancellationHandler {
+            do {
+                guard let lastSample = try await analyzer.analyzeSequence(from: audio) else {
+                    throw DictationError.emptyRecording
+                }
                 try await analyzer.finalizeAndFinish(through: lastSample)
-            } else {
+                let text = try await collector.value
+                try Task.checkCancellation()
+                guard !text.isEmpty else { throw DictationError.emptyRecording }
+                return text
+            } catch {
                 await analyzer.cancelAndFinishNow()
+                collector.cancel()
+                throw error
             }
-            let text = try await transcript
-            guard !text.isEmpty else { throw DictationError.emptyRecording }
-            return text
-        } catch {
-            await analyzer.cancelAndFinishNow()
-            throw error
+        } onCancel: {
+            collector.cancel()
         }
     }
 
@@ -68,7 +75,9 @@ final class DictationMicrophone {
     private let recordingDirectory: URL
     private var format: AVAudioFormat?
     private var fileURL: URL?
+    private var configurationObserver: (any NSObjectProtocol)?
 
+    var onInterruption: (@MainActor () -> Void)?
     var isActive: Bool { format != nil && engine.isRunning }
 
     init(temporaryDirectory: URL = FileManager.default.temporaryDirectory) {
@@ -77,21 +86,67 @@ final class DictationMicrophone {
         removeAbandonedRecordings()
     }
 
+    isolated deinit {
+        removeConfigurationObserver()
+        if format != nil {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+            format = nil
+        }
+        try? recording.close()
+        if let fileURL {
+            try? FileManager.default.removeItem(at: fileURL)
+        }
+    }
+
+    // Audio callbacks run off the main actor; keeping this nonisolated avoids a Swift 6 trap.
+    private nonisolated func makeTapBlock() -> AVAudioNodeTapBlock {
+        { [recording] buffer, _ in
+            recording.append(buffer)
+        }
+    }
+
     func activate() throws {
+        if format != nil {
+            if engine.isRunning { return }
+            engine.inputNode.removeTap(onBus: 0)
+            format = nil
+        }
+        removeConfigurationObserver()
         let input = engine.inputNode
         let inputFormat = input.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
             throw DictationError.microphoneUnavailable
         }
-        input.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { [recording] buffer, _ in
-            recording.append(buffer)
+        input.installTap(onBus: 0, bufferSize: 4096, format: inputFormat, block: makeTapBlock())
+        configurationObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleConfigurationChange()
+            }
         }
         do {
             try engine.start()
             format = inputFormat
         } catch {
+            removeConfigurationObserver()
             input.removeTap(onBus: 0)
             throw error
+        }
+    }
+
+    private func handleConfigurationChange() {
+        guard format != nil, !engine.isRunning else { return }
+        onInterruption?()
+    }
+
+    private func removeConfigurationObserver() {
+        if let configurationObserver {
+            NotificationCenter.default.removeObserver(configurationObserver)
+            self.configurationObserver = nil
         }
     }
 
@@ -125,11 +180,11 @@ final class DictationMicrophone {
     }
 
     func discardRecording() throws {
-        guard let fileURL else { throw DictationError.emptyRecording }
+        guard let url = fileURL else { throw DictationError.emptyRecording }
+        fileURL = nil
         // Closing releases the writer even if it reports an error from an earlier buffer.
         try? recording.close()
-        try FileManager.default.removeItem(at: fileURL)
-        self.fileURL = nil
+        try FileManager.default.removeItem(at: url)
     }
 
     private func removeAbandonedRecordings() {
@@ -151,6 +206,7 @@ final class DictationMicrophone {
     }
 
     func deactivate() {
+        removeConfigurationObserver()
         if format != nil {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
