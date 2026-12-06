@@ -22,8 +22,9 @@ sh scripts/check-local-speech.sh
 1. **[Done - Wave 1]** Fix correctness and remove dead code in `iOS/MobileDictation.swift`. Stop `copy()` from publishing status twice and masking errors. Remove the unreachable `isFinishingTranscription` block in `discard()`.
 2. **[Done - Wave 2]** In `Keyboard/DictationKeyboard.swift`, deactivate the globe width constraint before hiding the globe. Show the globe before reactivating its constraint. Set Space's horizontal hugging priority to 249 so it can take up extra width in the bottom row on Face ID iPhones.
 3. **[Done - Wave 3]** In `scripts/check-local-speech.sh`, use one `awk` pass to find `// closure #1 in DictationMicrophone.makeTapBlock()`, require `// Isolation: nonisolated` on the next line, and reject `swift_task_isCurrentExecutor` in any closure block.
-4. **[Ready for PR - Wave 4]** In `project.yml`, set `CFBundleShortVersionString: $(MARKETING_VERSION)` and `CFBundleVersion: $(CURRENT_PROJECT_VERSION)` in both `info.properties` blocks for `PromptDictationMobile` and `PromptDictationKeyboard` so iOS plists match Mac (`0.1.0` / `1`).
-5. **[Blocked external access]** Run `sh scripts/check-local-speech.sh --offline` in `.github/workflows/build.yml`. The active GitHub OAuth token lacks the `workflow` scope.
+4. **[Done - Wave 4]** In `project.yml`, set `CFBundleShortVersionString: $(MARKETING_VERSION)` and `CFBundleVersion: $(CURRENT_PROJECT_VERSION)` in both `info.properties` blocks for `PromptDictationMobile` and `PromptDictationKeyboard` so iOS plists match Mac (`0.1.0` / `1`).
+5. **[Ready for PR - Wave 5]** Raise the six bottom-row width constraints in `Keyboard/DictationKeyboard.swift:116` from `.defaultHigh` (750) to `UILayoutPriority(999)`. This puts them above the internal `UIStackView` constraints named `UISV-text-width-disambiguation` at priorities 950 to 955 on iOS 26.5.
+6. **[Blocked external access]** Run `sh scripts/check-local-speech.sh --offline` in `.github/workflows/build.yml`. The active GitHub OAuth token lacks the `workflow` scope.
 
 ## Decision log
 
@@ -33,6 +34,8 @@ sh scripts/check-local-speech.sh
 - Wave 2 uses a surgical patch in `Keyboard/DictationKeyboard.swift`. The globe constraint and Space hugging priority fit in the current file under 400 lines. A rewrite would add work without improving this fix.
 - Wave 3 replaces the `awk | grep` pipeline in `scripts/check-local-speech.sh` with one `awk` pass. The change fits in the existing SIL check, so the script needs no rewrite.
 - Wave 4 adds four lines to `project.yml` so both iOS targets use the shared version settings. This keeps `Configuration/*.plist` generation explicit and simple. A rebuild using `GENERATE_INFOPLIST_FILE` would also move the existing plist properties into build settings.
+- Gemini 4 Neon found in a fresh iOS 26.5 Simulator layout check that UIKit's disambiguation constraints at priorities 950 to 955 overrode priority 750. Space shrank from 148 pt to 74 pt on a 393 pt screen.
+- Wave 5 uses a one-line priority change. A rebuild would replace the existing row and globe toggle logic for a problem that one priority change fixes.
 - Stop-rule counter is `0 / 3` consecutive waves without a PR.
 
 ## Wave 1
@@ -116,7 +119,7 @@ sh scripts/check-local-speech.sh
 
 ## Wave 4
 
-- Status is `ready for PR`.
+- Status is `merged`.
 - Branch is `wave/4-align-ios-bundle-versions`.
 
 ### Acceptance conditions
@@ -138,7 +141,37 @@ sh scripts/check-local-speech.sh
 - `sh scripts/check-local-speech.sh --offline` -> exit 0
 - `sh scripts/check-local-speech.sh` -> exit 0
 
+- PR link: https://github.com/greglum/kuro-speak/pull/7
+- Merge SHA: `5bd6457f33c8eb3d65c96a28e464b026632991d9`.
+- PR checks: `Build Apple apps` passed on PR #7 (`be8cc5c6517af7c0fc5c0868a6b03e39615aeb34`) and on post-merge `main` push (`5bd6457f33c8eb3d65c96a28e464b026632991d9`).
+- Review: Gemini 4 Neon (`gemini-4-neon-high`) PASS, zero blocking defects.
+- What we learned: Setting the version keys in `project.yml` `info.properties` to `$(MARKETING_VERSION)` and `$(CURRENT_PROJECT_VERSION)` keeps the generated iOS plists and built bundles aligned with the Mac app.
+
+## Wave 5
+
+- Status is `ready for PR`.
+- Branch is `wave/5-keyboard-bottom-row-priority`.
+
+### Acceptance conditions
+
+1. `Keyboard/DictationKeyboard.swift:116` sets the six bottom-row width constraints to `UILayoutPriority(999)`. The `globeControl` toggle order and `space` horizontal hugging priority of `249` stay the same.
+2. `Keyboard/DictationKeyboard.swift` has at most 399 lines.
+3. On iOS 26.5 Simulator, a UIKit layout probe checks `space >= 2.2 * symbols`, `abs(returnKey - 1.5 * symbols) <= 1`, `abs(comma - symbols) <= 1`, and `abs(period - symbols) <= 1`. It checks for zero constraint conflicts and zero ambiguous subviews at widths 320, 375, 393, and 852 pt. It covers both `needsInputModeSwitchKey` states and toggles between them on the same view.
+4. All six required checks and `git diff --check` exit 0.
+
+### Verification exit codes
+
+- `git diff --check` -> exit 0
+- `wc -l Keyboard/DictationKeyboard.swift` -> `399` lines
+- `xcodegen generate --spec project.yml --project .` -> exit 0
+- `xcodebuild -project PromptDictation.xcodeproj -scheme PromptDictationMac -destination 'generic/platform=macOS' -quiet build CODE_SIGNING_ALLOWED=NO` -> exit 0
+- `xcodebuild -project PromptDictation.xcodeproj -scheme PromptDictationMobile -destination 'generic/platform=iOS Simulator' -quiet build CODE_SIGNING_ALLOWED=NO` -> exit 0
+- `xcodebuild -project PromptDictation.xcodeproj -scheme PromptDictationMobile -destination 'generic/platform=iOS' -quiet build CODE_SIGNING_ALLOWED=NO` -> exit 0
+- `sh scripts/check-local-speech.sh --offline` -> exit 0
+- `sh scripts/check-local-speech.sh` -> exit 0
+- iOS 26.5 Simulator UIKit layout probe (`simctl spawn`, 24 cases across widths 320, 375, 393, and 852 pt, both `needsInputModeSwitchKey` states and dynamic toggle): 24 passed, 0 failures, `ambiguous=[]`, zero unsatisfiable-constraint warnings (at 393 pt with globe hidden: Space 147.67 pt vs 74 pt before; at 320 pt with globe visible: Symbols 38 pt, Space 83.67 pt, Return 57 pt, 0 conflicts).
+
 - PR link: pending (opening next).
 - Merge SHA: pending.
 - PR checks: pending.
-- Review: Gemini 4 Neon (`gemini-4-neon-high`) PASS, zero blocking defects.
+- Review: Gemini 4 Neon (`gemini-4-neon-high`) PASS, zero blocking or non-blocking defects.
