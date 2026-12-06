@@ -113,7 +113,7 @@ final class DictationKeyboard: UIInputViewController {
             symbols.widthAnchor.constraint(greaterThanOrEqualToConstant: 40), globeWidth,
             comma.widthAnchor.constraint(equalTo: symbols.widthAnchor), period.widthAnchor.constraint(equalTo: symbols.widthAnchor),
             returnKey.widthAnchor.constraint(equalTo: symbols.widthAnchor, multiplier: 1.5), space.widthAnchor.constraint(greaterThanOrEqualTo: symbols.widthAnchor, multiplier: 2.2)
-        ] { constraint.priority = .defaultHigh; constraint.isActive = true }
+        ] { constraint.priority = UILayoutPriority(999); constraint.isActive = true }
         refreshKeys()
         refresh()
         updateReturnKeyTitle()
