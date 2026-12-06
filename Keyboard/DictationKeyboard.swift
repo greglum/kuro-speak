@@ -24,7 +24,7 @@ final class DictationKeyboard: UIInputViewController {
     private var requested: (ticket: UUID, until: ContinuousClock.Instant)?
     private var pendingInsertion: InsertionRequest?
     private var isVisible = false
-    private var globeButton: UIButton?
+    private var globeControl: (button: UIButton, width: NSLayoutConstraint)?
     private var symbolsButton: UIButton?
     private var returnButton: UIButton?
     private var shiftButton: UIButton?
@@ -94,7 +94,6 @@ final class DictationKeyboard: UIInputViewController {
 
         let globe = key("🌐", label: "Switch keyboard") {}
         globe.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
-        globeButton = globe
         let symbols = key("123", label: "Toggle letters and numbers") { [weak self] in
             guard let self else { return }
             numbers.toggle()
@@ -107,17 +106,14 @@ final class DictationKeyboard: UIInputViewController {
         let returnKey = key("Return", label: "Return") { [weak self] in self?.textDocumentProxy.insertText("\n") }
         returnButton = returnKey
         addRow([globe, symbols, comma, space, period, returnKey], distribution: .fill, to: layout)
-        space.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let bottomWidths = [
-            symbols.widthAnchor.constraint(greaterThanOrEqualToConstant: 40),
-            globe.widthAnchor.constraint(equalTo: symbols.widthAnchor),
-            comma.widthAnchor.constraint(equalTo: symbols.widthAnchor),
-            period.widthAnchor.constraint(equalTo: symbols.widthAnchor),
-            returnKey.widthAnchor.constraint(equalTo: symbols.widthAnchor, multiplier: 1.5),
-            space.widthAnchor.constraint(greaterThanOrEqualTo: symbols.widthAnchor, multiplier: 2.2)
-        ]
-        for constraint in bottomWidths { constraint.priority = .defaultHigh }
-        NSLayoutConstraint.activate(bottomWidths)
+        space.setContentHuggingPriority(UILayoutPriority(249), for: .horizontal)
+        let globeWidth = globe.widthAnchor.constraint(equalTo: symbols.widthAnchor)
+        globeControl = (globe, globeWidth)
+        for constraint in [
+            symbols.widthAnchor.constraint(greaterThanOrEqualToConstant: 40), globeWidth,
+            comma.widthAnchor.constraint(equalTo: symbols.widthAnchor), period.widthAnchor.constraint(equalTo: symbols.widthAnchor),
+            returnKey.widthAnchor.constraint(equalTo: symbols.widthAnchor, multiplier: 1.5), space.widthAnchor.constraint(greaterThanOrEqualTo: symbols.widthAnchor, multiplier: 2.2)
+        ] { constraint.priority = .defaultHigh; constraint.isActive = true }
         refreshKeys()
         refresh()
         updateReturnKeyTitle()
@@ -125,7 +121,11 @@ final class DictationKeyboard: UIInputViewController {
 
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
-        globeButton?.isHidden = !needsInputModeSwitchKey
+        if let (globe, width) = globeControl, globe.isHidden == needsInputModeSwitchKey {
+            if !needsInputModeSwitchKey { width.isActive = false }
+            globe.isHidden = !needsInputModeSwitchKey
+            if needsInputModeSwitchKey { width.isActive = true }
+        }
         updateAdaptiveLayout()
     }
 
