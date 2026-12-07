@@ -225,8 +225,9 @@ final class MacDictation {
         pendingTimer = Task { [weak self] in
             try? await Task.sleep(until: deadline, clock: .continuous)
             guard !Task.isCancelled, let self, self.pendingToken == token else { return }
-            self.clearPending(status: "Transcript cleared after 45 seconds.")
-            self.announce("Transcript cleared after 45 seconds.")
+            let expired = "Transcript cleared from the Kuro Speak menu after 45 seconds."
+            self.clearPending(status: expired)
+            self.announce(expired)
         }
     }
 
