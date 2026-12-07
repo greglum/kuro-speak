@@ -21,7 +21,7 @@ final class DictationHotKey {
         guard status == noErr else { throw ShortcutUnavailable() }
         let identifier = EventHotKeyID(signature: 0x50444943, id: 1)
         let registered = RegisterEventHotKey(
-            UInt32(kVK_Space), UInt32(controlKey | optionKey), identifier,
+            UInt32(kVK_Space), UInt32(controlKey | shiftKey), identifier,
             GetApplicationEventTarget(), 0, &registration
         )
         if registered != noErr {
@@ -37,6 +37,6 @@ final class DictationHotKey {
     }
 
     private struct ShortcutUnavailable: LocalizedError {
-        var errorDescription: String? { "Could not register Control–Option–Space." }
+        var errorDescription: String? { "Could not register Control–Shift–Space." }
     }
 }
