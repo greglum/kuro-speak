@@ -77,32 +77,60 @@ end
                 ["/usr/bin/plutil", "-convert", "json", "-o", "-", str(pbxproj_path)],
                 check=True, capture_output=True,
             ).stdout
-            objs = json.loads(raw)["objects"]
-        except (OSError, subprocess.CalledProcessError, KeyError, json.JSONDecodeError) as error:
+            pbx = json.loads(raw)
+            objs = pbx["objects"]
+            if not isinstance(objs, dict):
+                fail(pbxproj_path, 1, "invalid project.pbxproj objects table")
+        except (OSError, subprocess.CalledProcessError, KeyError, TypeError, json.JSONDecodeError) as error:
             fail(pbxproj_path, 1, f"invalid project.pbxproj: {error}")
-        projects = [obj for obj in objs.values() if obj.get("isa") == "PBXProject"]
-        if not projects:
-            fail(pbxproj_path, 1, "missing PBXProject object")
-        for proj in projects:
-            for field in ("projectDirPath", "projectRoot"):
-                if proj.get(field, "") != "":
-                    fail(pbxproj_path, 1, f"PBXProject {field} must be empty, found {proj.get(field)!r}")
-            for cid in objs.get(proj.get("buildConfigurationList"), {}).get("buildConfigurations", []):
-                cfg = objs.get(cid, {})
-                if cfg.get("baseConfigurationReference") is not None:
-                    fail(pbxproj_path, 1, f"project configuration {cfg.get('name')} must not use baseConfigurationReference")
-                for k in cfg.get("buildSettings", {}):
-                    if k in ("INFOPLIST_FILE", "CODE_SIGN_ENTITLEMENTS") or k.startswith(("INFOPLIST_FILE[", "CODE_SIGN_ENTITLEMENTS[")):
-                        fail(pbxproj_path, 1, f"project configuration {cfg.get('name')} must not override {k}")
-        targets = {obj["name"]: obj for obj in objs.values() if obj.get("isa") == "PBXNativeTarget" and "name" in obj}
+        proj = objs.get(pbx.get("rootObject"))
+        if not isinstance(proj, dict) or proj.get("isa") != "PBXProject":
+            fail(pbxproj_path, 1, "missing rootObject PBXProject object")
+        for field in ("projectDirPath", "projectRoot"):
+            if proj.get(field, "") != "":
+                fail(pbxproj_path, 1, f"PBXProject {field} must be empty, found {proj.get(field)!r}")
+        proj_cfg_list = objs.get(proj.get("buildConfigurationList"))
+        if not isinstance(proj_cfg_list, dict) or not isinstance(proj_cfg_list.get("buildConfigurations"), list) or not proj_cfg_list["buildConfigurations"]:
+            fail(pbxproj_path, 1, "PBXProject has no build configurations")
+        for cid in proj_cfg_list["buildConfigurations"]:
+            cfg = objs.get(cid)
+            if not isinstance(cfg, dict):
+                fail(pbxproj_path, 1, f"missing project configuration {cid}")
+            if cfg.get("baseConfigurationReference") is not None:
+                fail(pbxproj_path, 1, f"project configuration {cfg.get('name')} must not use baseConfigurationReference")
+            for k in cfg.get("buildSettings", {}):
+                if k in ("INFOPLIST_FILE", "CODE_SIGN_ENTITLEMENTS") or k.startswith(("INFOPLIST_FILE[", "CODE_SIGN_ENTITLEMENTS[")):
+                    fail(pbxproj_path, 1, f"project configuration {cfg.get('name')} must not override {k}")
+        target_ids = proj.get("targets")
+        if not isinstance(target_ids, list):
+            fail(pbxproj_path, 1, "PBXProject.targets must be a list")
+        targets = {}
+        seen_names = set()
+        for tid in target_ids:
+            obj = objs.get(tid)
+            if not isinstance(obj, dict):
+                fail(pbxproj_path, 1, f"missing target object {tid}")
+            name = obj.get("name")
+            if not isinstance(name, str) or not name:
+                fail(pbxproj_path, 1, f"target {tid} missing name")
+            if name in seen_names:
+                fail(pbxproj_path, 1, f"duplicate target name {name!r} in PBXProject.targets")
+            seen_names.add(name)
+            if obj.get("isa") == "PBXNativeTarget":
+                targets[name] = obj
+            elif name in expected_targets:
+                fail(pbxproj_path, 1, f"expected PBXNativeTarget for {name}, found {obj.get('isa')!r}")
         for t_name, expected in expected_targets.items():
             if t_name not in targets:
                 fail(pbxproj_path, 1, f"missing native target {t_name}")
-            cids = objs.get(targets[t_name].get("buildConfigurationList"), {}).get("buildConfigurations", [])
-            if not cids:
+            cfg_list = objs.get(targets[t_name].get("buildConfigurationList"))
+            cids = cfg_list.get("buildConfigurations") if isinstance(cfg_list, dict) else None
+            if not isinstance(cids, list) or not cids:
                 fail(pbxproj_path, 1, f"{t_name} has no build configurations")
             for cid in cids:
-                cfg = objs.get(cid, {})
+                cfg = objs.get(cid)
+                if not isinstance(cfg, dict):
+                    fail(pbxproj_path, 1, f"{t_name} missing configuration {cid}")
                 cfg_name = cfg.get("name", cid)
                 if cfg.get("baseConfigurationReference") is not None:
                     fail(pbxproj_path, 1, f"{t_name} {cfg_name} must not use baseConfigurationReference")
