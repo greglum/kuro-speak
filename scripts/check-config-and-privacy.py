@@ -72,8 +72,10 @@ def check_no_config_override(target_prefix, setting, expected):
                 fail(yaml_path, line, f"{target_prefix}/settings/configs/{config_name}/{setting} must be {expected!r}, found {val!r}")
 
 
-def check_plist(path, expected):
+def check_plist(path, expected, required=False):
     if not path.exists():
+        if required:
+            fail(path, 1, "missing generated plist or entitlements file")
         return
     try:
         data = path.read_bytes()
@@ -197,21 +199,27 @@ for key in versions.values():
     if type(value) not in (str, int, float) or not str(value).strip():
         fail(yaml_path, line, f"settings/base/{key} must define a version")
 version_values = {key: f"$({setting})" for key, setting in versions.items()}
+def project_relpath(key):
+    value, line = project_value(key)
+    if type(value) is not str or not value.strip():
+        fail(yaml_path, line, f"{key} must define a path")
+    path = Path(value)
+    if "$" in value or value != value.strip() or path.is_absolute() or ".." in path.parts:
+        fail(yaml_path, line, f"{key} must be a literal relative path without variables, found {value!r}")
+    return path
+
+require_generated = Path("PromptDictation.xcodeproj/project.pbxproj").is_file()
 info_paths = {}
 for target in ("Mobile", "Keyboard"):
     prefix = f"targets/PromptDictation{target}"
-    ent_path, ent_line = project_value(f"{prefix}/entitlements/path")
-    if type(ent_path) is not str or not ent_path.strip():
-        fail(yaml_path, ent_line, f"{prefix}/entitlements/path must define a path")
-    info_path, info_line = project_value(f"{prefix}/info/path")
-    if type(info_path) is not str or not info_path.strip():
-        fail(yaml_path, info_line, f"{prefix}/info/path must define a path")
-    info_paths[target] = Path(info_path)
+    ent_path = project_relpath(f"{prefix}/entitlements/path")
+    info_path = project_relpath(f"{prefix}/info/path")
+    info_paths[target] = info_path
     check_project(f"{prefix}/entitlements/properties/{group_key}", [group])
     for key, value in version_values.items():
         check_project(f"{prefix}/info/properties/{key}", value)
-    check_plist(Path(ent_path), {group_key: [group]})
-    check_plist(Path(info_path), version_values)
+    check_plist(ent_path, {group_key: [group]}, required=require_generated)
+    check_plist(info_path, version_values, required=require_generated)
 
 check_project("targets/PromptDictationMac/settings/base/GENERATE_INFOPLIST_FILE", True)
 check_no_config_override("targets/PromptDictationMac", "GENERATE_INFOPLIST_FILE", True)
@@ -224,7 +232,7 @@ keyboard_extension = {
 }
 for key, value in keyboard_extension.items():
     check_project(f"targets/PromptDictationKeyboard/info/properties/{key}", value)
-check_plist(info_paths["Keyboard"], keyboard_extension)
+check_plist(info_paths["Keyboard"], keyboard_extension, required=require_generated)
 
 prepare = ["prepareForNewContents", "(", "with", ":", ".", "currentHostOnly", ")"]
 writes = {"setString", "setData", "writeObjects"}
