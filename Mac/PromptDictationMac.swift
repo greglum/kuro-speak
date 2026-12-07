@@ -8,11 +8,8 @@ struct PromptDictationMac: App {
     var body: some Scene {
         MenuBarExtra {
             Text(dictation.status)
-            if let shortcutError = dictation.shortcutError {
-                Text(shortcutError)
-            } else {
-                Text("⌃⇧Space to start or stop")
-            }
+            Text(dictation.shortcutError ?? "\(dictation.shortcutDisplay) to start or stop")
+
             if dictation.canStart {
                 Button("Record to Copy") { dictation.toggle(from: .menu) }
             }
@@ -21,6 +18,7 @@ struct PromptDictationMac: App {
             }
             if dictation.pendingText != nil {
                 Button("Copy Transcript") { dictation.copy() }
+                Button("Retry Insert") { dictation.retryInsert() }
                 Button("Discard Transcript") { dictation.discard() }
             }
             if !dictation.accessibilityEnabled {
@@ -35,6 +33,22 @@ struct PromptDictationMac: App {
             if dictation.isProcessing {
                 Button("Cancel Transcription") { dictation.cancel() }
             }
+            if !dictation.recentEntries.isEmpty {
+                Divider()
+                Menu("Recent Dictations") {
+                    ForEach(dictation.recentEntries) { entry in
+                        Button(truncatedPreview(entry.text)) {
+                            dictation.copyHistoryText(entry.text)
+                        }
+                    }
+                    Divider()
+                    Button("Clear History") { dictation.history.clear() }
+                }
+            }
+            Divider()
+            Button("Settings…") { dictation.openSettings() }
+                .keyboardShortcut(",")
+            Button("Setup Guide…") { dictation.openOnboarding() }
             Divider()
             Button("Quit") {
                 dictation.cleanupForTermination()
@@ -44,5 +58,12 @@ struct PromptDictationMac: App {
         } label: {
             Image(systemName: dictation.symbol).accessibilityLabel(dictation.menuBarLabel)
         }
+    }
+
+    private func truncatedPreview(_ text: String) -> String {
+        let singleLine = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard singleLine.count > 48 else { return singleLine }
+        return "\(singleLine.prefix(47))…"
     }
 }
