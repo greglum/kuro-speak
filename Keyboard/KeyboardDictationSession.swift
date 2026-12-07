@@ -73,9 +73,9 @@ extension DictationKeyboard {
         case .recording:
             show("Recording…", button: "Finish", symbol: "stop.fill", canCancel: true)
         case .processing:
-            show("Transcribing…", button: "Working", enabled: false)
+            show(status.message ?? "Transcribing…", button: "Working", enabled: false)
         case .result:
-            show("Transcript ready", button: "Insert")
+            show(status.message ?? "Transcript ready", button: "Insert")
         case .delivering:
             if status.delivery?.claim == completedInsertion?.claim {
                 show("Transcript inserted", button: "Done", enabled: false)

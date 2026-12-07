@@ -136,13 +136,18 @@ final class MobileDictation {
         session = nil
         lastDelivery = nil
         let retained = (wasActive && preserveTranscript && !alreadyCompleted) ? (transcript ?? deliveryText) : nil
-        if endMessage == nil {
+        if retained != nil && (wasRecovery || wasDelivering) {
+            let warning = "Insertion wasn’t confirmed. Check the draft before copying the transcript."
+            if let existing = endMessage {
+                endMessage = "\(existing) \(warning)"
+            } else {
+                endMessage = warning
+            }
+        } else if endMessage == nil {
             if keptTranscription {
                 endMessage = "Session ended. Finishing transcription below."
             } else if retained != nil {
-                endMessage = (wasRecovery || wasDelivering)
-                    ? "Insertion wasn’t confirmed. Check the draft before copying the transcript."
-                    : "Session ended. Copy or discard the transcript below."
+                endMessage = "Session ended. Copy or discard the transcript below."
             }
         }
         delivery = nil
@@ -239,10 +244,11 @@ final class MobileDictation {
         }
     }
 
-    func stop() {
+    func stop(reachedLimit: Bool = false) {
         guard let session, phase == .recording else { return }
         do {
             let url = try microphone.finish()
+            message = reachedLimit ? "Recording stopped at 3-minute limit." : nil
             transcriptionURL = url
             transition(to: .processing, expiresIn: .seconds(120))
             let job = UUID()
@@ -335,7 +341,7 @@ final class MobileDictation {
                 if let command, command.ticket == ticket, case .cancelRecording = command.action {
                     cancelRecording()
                 } else {
-                    stop()
+                    stop(reachedLimit: true)
                 }
             case .result, .recovery: clearResult(message: "Transcript cleared after 45 seconds.")
             case .delivering:
