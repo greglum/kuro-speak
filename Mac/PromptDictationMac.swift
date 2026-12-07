@@ -65,7 +65,6 @@ final class MacDictation {
     private var accessibilityRefresh: Task<Void, Never>?
     @ObservationIgnored private var pendingTimer: Task<Void, Never>?
     @ObservationIgnored private var pendingToken: UUID?
-    @ObservationIgnored private var pendingClipboardChangeCount: Int?
     @ObservationIgnored private var trigger = Trigger.menu
     @ObservationIgnored private var missingDestinationStatus: String?
     @ObservationIgnored private var failureIndicator: Task<Void, Never>?
@@ -172,16 +171,11 @@ final class MacDictation {
         }
     }
 
-    private func clearPending(status newStatus: String? = nil, clearClipboard: Bool = true) {
+    private func clearPending(status newStatus: String? = nil) {
         pendingTimer?.cancel()
         pendingTimer = nil
         pendingToken = nil
         pendingText = nil
-        if clearClipboard, let expected = pendingClipboardChangeCount,
-           NSPasteboard.general.changeCount == expected {
-            _ = NSPasteboard.general.prepareForNewContents(with: .currentHostOnly)
-        }
-        pendingClipboardChangeCount = nil
         if let newStatus { status = newStatus }
     }
 
@@ -219,13 +213,12 @@ final class MacDictation {
         }
     }
 
-    private func retainPending(_ text: String, status newStatus: String, clipboardChangeCount: Int? = nil) {
+    private func retainPending(_ text: String, status newStatus: String) {
         clearFailure()
         pendingTimer?.cancel()
         let token = UUID()
         pendingToken = token
         pendingText = text
-        pendingClipboardChangeCount = clipboardChangeCount
         status = newStatus
 
         let deadline = ContinuousClock.now.advanced(by: .seconds(45))
@@ -243,7 +236,7 @@ final class MacDictation {
         let clipboard = NSPasteboard.general
         clipboard.prepareForNewContents(with: .currentHostOnly)
         if clipboard.setString(text, forType: .string) {
-            clearPending(status: "Transcript copied", clearClipboard: false)
+            clearPending(status: "Transcript copied")
         } else {
             status = "Could not copy the transcript."
             announce(status)
@@ -413,9 +406,9 @@ final class MacDictation {
             case .pasteRequested:
                 status = "Paste requested. Transcript is on the clipboard."
                 announce("Paste requested. Transcript is on the clipboard.")
-            case .clipboardOnly(let changeCount):
+            case .clipboardOnly:
                 let msg = "Destination changed. Transcript is on this Mac’s clipboard."
-                retainPending(text, status: msg, clipboardChangeCount: changeCount)
+                retainPending(text, status: msg)
                 if activeTrigger == .shortcut { NSSound.beep() }
                 announce(msg)
             case .focusChanged:

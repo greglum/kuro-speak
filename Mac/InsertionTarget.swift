@@ -5,7 +5,7 @@ import Foundation
 
 @MainActor
 struct InsertionTarget {
-    enum Outcome { case inserted, pasteRequested, clipboardOnly(changeCount: Int), focusChanged, clipboardChanged, manualCopy, unconfirmed }
+    enum Outcome { case inserted, pasteRequested, clipboardOnly, focusChanged, clipboardChanged, manualCopy, unconfirmed }
 
     private static let messagingTimeout: Float = 0.5
 
@@ -62,7 +62,7 @@ struct InsertionTarget {
         _ = clipboard.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
         let destinationMatches = isStillFocused
         guard clipboard.changeCount == count else { return .clipboardChanged }
-        guard destinationMatches else { return .clipboardOnly(changeCount: count) }
+        guard destinationMatches else { return .clipboardOnly }
 
         down.flags = .maskCommand
         up.flags = .maskCommand
