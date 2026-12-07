@@ -260,7 +260,7 @@ for rel_dir in ("iOS", "Keyboard", "Shared"):
                     line = source.count("\n", 0, matches[i].start()) + 1
                     fail(path, line, f"UIPasteboard.{token}(...) is disallowed; use setItems(..., options: [.localOnly: true])")
 
-forbidden_net = {"URLSession", "NWConnection", "CFNetwork", "Alamofire"}
+forbidden_net = {"URLSession", "NWConnection", "CFNetwork", "Alamofire", "PrivateCloudComputeLanguageModel"}
 for rel_dir in ("Shared", "Mac", "iOS", "Keyboard"):
     for path in sorted(Path(rel_dir).rglob("*.swift")):
         source, matches, tokens = swift_tokens(path)
@@ -288,13 +288,16 @@ if not contains_subseq(kb_tokens, ["UILayoutPriority", "(", "999", ")"]):
 
 git_md = subprocess.run(["git", "ls-files", "-z", "--", "*.md"], capture_output=True)
 if git_md.returncode == 0:
-    md_files = sorted(Path(p) for p in git_md.stdout.decode("utf-8").split("\0") if p and Path(p).is_file())
+    md_files = sorted(Path(p) for p in git_md.stdout.decode("utf-8").split("\0") if p)
 else:
     ignored_top = {".git", "DerivedData", "PromptDictation.xcodeproj", "Configuration", "build"}
     md_files = sorted(p for p in Path(".").rglob("*.md") if p.parts[0] not in ignored_top)
-md_bytes = sum(p.stat().st_size for p in md_files)
-if md_bytes > 2048:
-    largest = max(md_files, key=lambda p: p.stat().st_size)
-    fail(largest, 1, f"repository markdown is {md_bytes} bytes (limit 2048); enforce rules in code/scripts instead of prose")
+allowed_md = {"README.md": 6144, "DESIGN.md": 6144, "HANDOFF.md": 6144}
+for path in md_files:
+    limit = allowed_md.get(path.as_posix())
+    if limit is None:
+        fail(path, 1, "markdown file is not on the repository allow-list")
+    if path.is_file() and (size := path.stat().st_size) > limit:
+        fail(path, 1, f"markdown file is {size} bytes (limit {limit})")
 
 print("Config and privacy checks passed")

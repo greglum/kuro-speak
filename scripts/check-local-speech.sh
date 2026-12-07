@@ -28,11 +28,11 @@ trap 'cleanup; trap - EXIT INT; kill -INT "$$"' INT
 trap 'cleanup; trap - EXIT TERM; kill -TERM "$$"' TERM
 trap 'cleanup; trap - EXIT HUP; kill -HUP "$$"' HUP
 
-xcrun swiftc -swift-version 6 -emit-sil "$project_dir/Shared/LocalDictation.swift" > "$scratch/local.sil"
-if ! awk '
+check_tap_isolation() {
+    awk -v tap_header="$2" -v all_closures="$3" '
     /^\/\/ closure #/ {
-        in_closure = 1
-        expect_tap_isolation = ($0 == "// closure #1 in DictationMicrophone.makeTapBlock()")
+        expect_tap_isolation = ($0 == tap_header)
+        in_closure = all_closures || expect_tap_isolation
         if (expect_tap_isolation) found_tap = 1
         next
     }
@@ -56,10 +56,56 @@ if ! awk '
             exit 1
         }
     }
-' "$scratch/local.sil"; then
-    exit 1
-fi
+    ' "$1"
+}
+
+xcrun swiftc -swift-version 6 -emit-sil "$project_dir/Shared/LocalDictation.swift" > "$scratch/local.sil"
+check_tap_isolation "$scratch/local.sil" "// closure #1 in DictationMicrophone.makeTapBlock()" 1
 echo "Audio tap isolation check passed"
+
+xcrun swiftc -swift-version 6 -parse-as-library -wmo -module-name MacAudioCheck \
+    -target arm64-apple-macosx26.0 -emit-sil \
+    "$project_dir/Mac/AudioInputDevices.swift" \
+    "$project_dir/Mac/MacAudioCapture.swift" \
+    "$project_dir/Shared/LocalDictation.swift" > "$scratch/mac-audio.sil"
+check_tap_isolation "$scratch/mac-audio.sil" "// closure #1 in MacAudioCapture.makeTapBlock(for:)" 1
+echo "Mac audio tap isolation check passed"
+
+xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
+    -target arm64-apple-macosx26.0 -swift-version 6 -parse-as-library -warnings-as-errors \
+    "$project_dir/scripts/CheckMacDesktop.swift" \
+    "$project_dir/Mac/MacSettings.swift" \
+    "$project_dir/Mac/DictationHistory.swift" \
+    "$project_dir/Mac/TranscriptRewriter.swift" \
+    "$project_dir/Mac/DictationHotKey.swift" \
+    "$project_dir/Mac/ClipboardRestore.swift" \
+    "$project_dir/Mac/InsertionTarget.swift" \
+    "$project_dir/Mac/DesignTokens.swift" \
+    "$project_dir/Mac/DictationHUD.swift" \
+    "$project_dir/Mac/PermissionStatus.swift" \
+    "$project_dir/Mac/WindowHost.swift" \
+    "$project_dir/Mac/AudioInputDevices.swift" \
+    "$project_dir/Mac/SpeechAssets.swift" \
+    "$project_dir/Shared/LocalDictation.swift" \
+    "$project_dir/Shared/TranscriptPolish.swift" \
+    -o "$scratch/check-mac-desktop"
+
+run_fixture() {
+    fixture_label=$1
+    shift
+    /usr/bin/perl -e 'alarm 120; exec @ARGV' "$@" &
+    child_pid=$!
+    rc=0
+    wait "$child_pid" || rc=$?
+    child_pid=""
+    if [ "$rc" -eq 142 ]; then
+        echo "$fixture_label fixture timed out after 120s" >&2
+    fi
+    return "$rc"
+}
+
+run_fixture "Mac desktop" "$scratch/check-mac-desktop"
+
 xcrun swiftc -swift-version 6 \
     "$project_dir/Shared/LocalDictation.swift" \
     "$project_dir/Shared/TranscriptPolish.swift" \
@@ -73,14 +119,4 @@ else
     say -v Samantha -o "$scratch/fixture.aiff" 'Review the blue and green changes in the Swift project.'
     set -- "$scratch/fixture.aiff" "$scratch"
 fi
-set +e
-/usr/bin/perl -e 'alarm 120; exec @ARGV' "$scratch/transcribe" "$@" &
-child_pid=$!
-wait "$child_pid"
-rc=$?
-child_pid=""
-set -e
-if [ "$rc" -eq 142 ]; then
-    echo "Local speech fixture timed out after 120s" >&2
-fi
-exit "$rc"
+run_fixture "Local speech" "$scratch/transcribe" "$@"
