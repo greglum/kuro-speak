@@ -107,7 +107,11 @@ final class MobileDictation {
         guard isActive || isStarting else { return }
         let wasActive = isActive
         let keepTranscription = wasActive && preserveTranscript && phase == .processing && transcription != nil
-        let alreadyCompleted = wasActive && phase == .delivering && completes(transport?.command(), ticket: ticket, claim: delivery?.claim)
+        let command = (wasActive && (phase == .delivering || phase == .recovery)) ? transport?.command() : nil
+        let alreadyCompleted = wasActive && (
+            (phase == .delivering && completes(command, ticket: ticket, claim: delivery?.claim)) ||
+            (phase == .recovery && lastDelivery.map { completes(command, ticket: $0.ticket, claim: $0.claim) } == true)
+        )
         startupTask?.cancel()
         startupTask = nil
         heartbeat?.cancel()
