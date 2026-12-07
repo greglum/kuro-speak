@@ -21,14 +21,19 @@ final class StreamingSpeechSession {
     isolated deinit { task?.cancel() }
 
     static func prewarm(locale: Locale) async {
-        guard let resolved = await SpeechAssets.canonicalLocale(for: locale.identifier) else { return }
+        guard !Task.isCancelled else { return }
+        guard let resolved = await SpeechAssets.canonicalLocale(for: locale.identifier), !Task.isCancelled else { return }
         let transcriber = SpeechAssets.transcriber(locale: resolved)
-        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else { return }
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]),
+              !Task.isCancelled else { return }
         let analyzer = SpeechAnalyzer(modules: [transcriber], options: options)
         await withTaskCancellationHandler {
             try? await analyzer.prepareToAnalyze(in: format)
         } onCancel: {
             Task { await analyzer.cancelAndFinishNow() }
+        }
+        if Task.isCancelled {
+            await analyzer.cancelAndFinishNow()
         }
     }
 
@@ -37,16 +42,22 @@ final class StreamingSpeechSession {
         config: StreamingConfig,
         inputFormat: AVAudioFormat,
         chunks: AsyncStream<StreamingPCMChunk>,
-        onVolatile: (@MainActor (String) -> Void)? = nil
+        onVolatile: (@MainActor (String) -> Void)? = nil,
+        onFailure: (@MainActor (Error) -> Void)? = nil
     ) -> (finish: @MainActor () async throws -> String, cancel: @MainActor () async -> Void) {
         guard task == nil else { return ({ throw StreamingError.alreadyRunning }, {}) }
 
         let (stop, stopContinuation) = AsyncStream<Void>.makeStream()
         let task = Task { [weak self] in
             defer { self?.task = nil }
-            return try await Self.transcribe(
-                config: config, inputFormat: inputFormat, chunks: chunks, stop: stop, onVolatile: onVolatile
-            )
+            do {
+                return try await Self.transcribe(
+                    config: config, inputFormat: inputFormat, chunks: chunks, stop: stop, onVolatile: onVolatile
+                )
+            } catch {
+                if !Task.isCancelled { onFailure?(error) }
+                throw error
+            }
         }
         self.task = task
         return (

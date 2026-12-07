@@ -63,7 +63,7 @@ actor TranscriptRewriter {
 
     /// Loads the model ahead of the first rewrite. Call when recording starts.
     func prewarm() {
-        guard Self.isAvailable, preparedSession == nil else { return }
+        guard !Task.isCancelled, Self.isAvailable, preparedSession == nil else { return }
         let session = Self.makeSession()
         session.prewarm()
         preparedSession = session
