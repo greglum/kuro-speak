@@ -107,15 +107,28 @@ final class MobileDictation {
         guard isActive || isStarting else { return }
         let wasActive = isActive
         let keepTranscription = wasActive && preserveTranscript && phase == .processing && transcription != nil
-        let alreadyCompleted = wasActive && phase == .delivering && completes(transport?.command(), ticket: ticket, claim: delivery?.claim)
+        let command = (wasActive && (phase == .delivering || phase == .recovery)) ? transport?.command() : nil
+        let alreadyCompleted = wasActive && (
+            (phase == .delivering && completes(command, ticket: ticket, claim: delivery?.claim)) ||
+            (phase == .recovery && lastDelivery.map { completes(command, ticket: $0.ticket, claim: $0.claim) } == true)
+        )
         startupTask?.cancel()
         startupTask = nil
         heartbeat?.cancel()
         heartbeat = nil
+        let wasRecovery = wasActive && phase == .recovery
+        let wasDelivering = wasActive && phase == .delivering
         var endMessage = message
-        if keepTranscription, let job = transcriptionID, !beginBackgroundTranscription(for: job) {
-            clearTranscription()
-            endMessage = "Transcription stopped in the background. Start a new session when ready."
+        var keptTranscription = false
+        if keepTranscription, let job = transcriptionID {
+            if !beginBackgroundTranscription(for: job) {
+                clearTranscription()
+                if endMessage == nil {
+                    endMessage = "Transcription stopped in the background. Start a new session when ready."
+                }
+            } else {
+                keptTranscription = true
+            }
         } else if !keepTranscription {
             clearTranscription()
         }
@@ -123,6 +136,15 @@ final class MobileDictation {
         session = nil
         lastDelivery = nil
         let retained = (wasActive && preserveTranscript && !alreadyCompleted) ? (transcript ?? deliveryText) : nil
+        if endMessage == nil {
+            if keptTranscription {
+                endMessage = "Session ended. Finishing transcription below."
+            } else if retained != nil {
+                endMessage = (wasRecovery || wasDelivering)
+                    ? "Insertion wasn’t confirmed. Check the draft before copying the transcript."
+                    : "Session ended. Copy or discard the transcript below."
+            }
+        }
         delivery = nil
         deliveryText = nil
         transport?.clear()

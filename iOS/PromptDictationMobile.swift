@@ -51,7 +51,7 @@ private struct MobileDictationView: View {
                         Label("Microphone active", systemImage: "mic.fill")
                             .font(.headline)
                         Text("Dictate here or switch to the Kuro Speak keyboard in another app. The microphone stays on while this session is active.")
-                        Button("End Keyboard Session", role: .destructive) { dictation.end() }
+                        Button("End Keyboard Session", role: .destructive) { dictation.end(preserveTranscript: true) }
                     } else {
                         Button("Start Keyboard Session", systemImage: "mic") {
                             dictation.beginEnabling()
