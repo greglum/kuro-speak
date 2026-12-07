@@ -7,6 +7,8 @@ import Foundation
 struct InsertionTarget {
     enum Outcome { case inserted, pasteRequested, clipboardOnly, manualCopy, unconfirmed }
 
+    private static let messagingTimeout: Float = 0.5
+
     let pid: pid_t
     let window: AXUIElement?
     let field: AXUIElement
@@ -16,8 +18,10 @@ struct InsertionTarget {
     static func current() -> Self? {
         guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication else { return nil }
         let root = AXUIElementCreateApplication(app.processIdentifier)
-        guard let field = readElement(root, kAXFocusedUIElementAttribute),
-              let role = read(field, kAXRoleAttribute) as? String,
+        _ = AXUIElementSetMessagingTimeout(root, messagingTimeout)
+        guard let field = readElement(root, kAXFocusedUIElementAttribute) else { return nil }
+        _ = AXUIElementSetMessagingTimeout(field, messagingTimeout)
+        guard let role = read(field, kAXRoleAttribute) as? String,
               [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role),
               (read(field, kAXSubroleAttribute) as? String) != kAXSecureTextFieldSubrole,
               let selection = selectedRange(of: field) else { return nil }
