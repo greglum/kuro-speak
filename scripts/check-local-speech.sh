@@ -62,8 +62,10 @@ fi
 echo "Audio tap isolation check passed"
 xcrun swiftc -swift-version 6 \
     "$project_dir/Shared/LocalDictation.swift" \
+    "$project_dir/Shared/TranscriptPolish.swift" \
     "$project_dir/Shared/KeyboardSession.swift" \
     "$project_dir/scripts/CheckLocalSpeech.swift" \
+    "$project_dir/scripts/CheckTranscriptPolish.swift" \
     -o "$scratch/transcribe"
 if [ "$offline" -eq 1 ]; then
     set -- "" "$scratch" --offline

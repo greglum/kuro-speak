@@ -1,0 +1,175 @@
+import Foundation
+
+struct TranscriptPolish: Sendable, Equatable {
+    struct Rule: Sendable, Codable, Equatable, Identifiable {
+        var id: UUID
+        var trigger: String
+        var replacement: String
+        var caseSensitive: Bool = false
+        var isSnippet: Bool = false
+        var enabled: Bool = true
+
+        init(
+            id: UUID = UUID(), trigger: String, replacement: String, caseSensitive: Bool = false,
+            isSnippet: Bool = false, enabled: Bool = true
+        ) {
+            self.id = id
+            self.trigger = trigger
+            self.replacement = replacement
+            self.caseSensitive = caseSensitive
+            self.isSnippet = isSnippet
+            self.enabled = enabled
+        }
+    }
+
+    struct Options: Sendable, Codable, Equatable {
+        var rules: [Rule] = []
+        var removeFillers: Bool = false
+        var capitalizeSentences: Bool = false
+
+        init(rules: [Rule] = [], removeFillers: Bool = false, capitalizeSentences: Bool = false) {
+            self.rules = rules
+            self.removeFillers = removeFillers
+            self.capitalizeSentences = capitalizeSentences
+        }
+    }
+
+    static func apply(_ text: String, options: Options) -> String {
+        let source = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rules = options.rules.compactMap { rule -> Rule? in
+            var rule = rule
+            rule.trigger = rule.trigger.trimmingCharacters(in: .whitespacesAndNewlines)
+            return rule.enabled && !rule.trigger.isEmpty ? rule : nil
+        }.sorted { $0.trigger.count > $1.trigger.count }
+        guard !rules.isEmpty || options.removeFillers || options.capitalizeSentences else { return source }
+
+        // Backtick runs, links, paths, and technical tokens are indivisible.
+        let tokens = source.matches(of: #/
+            (?<ticks>\x60+)(?!\x60)(?:[^\x60]|\x60+(?!\x60))*?(?:\k<ticks>(?!\x60)|\z)
+            | (?:[A-Za-z][A-Za-z0-9+.-]*://|www\.)[^\s\x60<>"“”]*[^\s\x60<>"“”'’.,!?;:)\]}]
+            | (?:[\w.~-]+[/\\]|/|[A-Za-z]:\\)(?:[^\s\x60<>"“”]*[^\s\x60<>"“”'’.,!?;:)\]}])?
+            | \w+(?:\.\w+)+
+            | \.\w+
+            | --?\w[\w-]*(?:=[^\s\x60<>"“”]*[^\s\x60<>"“”'’.,!?;:)\]}])?
+            | (?<word>\w+(?:[-'’]\w+)*)
+            /#)
+        let fillers: Set<String> = ["um", "umm", "uh", "uhh", "er", "erm"]
+        let openingDelimiters = "\"'“‘([{"
+        var result = ""
+        var cursor = source.startIndex
+        var tokenIndex = 0
+        var sentenceStart = true
+        transcript: while cursor < source.endIndex {
+            while tokenIndex < tokens.count && tokens[tokenIndex].range.upperBound <= cursor {
+                tokenIndex += 1
+            }
+            let nextToken = tokenIndex < tokens.count ? tokens[tokenIndex] : nil
+            if cursor == source.startIndex || !isWordCharacter(source[source.index(before: cursor)]) {
+                for rule in rules {
+                    let comparison: String.CompareOptions = rule.caseSensitive ? [.anchored] : [.anchored, .caseInsensitive]
+                    guard let range = source.range(of: rule.trigger, options: comparison, range: cursor..<source.endIndex)
+                    else { continue }
+                    let end = range.upperBound
+                    guard end == source.endIndex || !isWordCharacter(source[end]) else { continue }
+                    if let followingToken = tokens[tokenIndex...].first(where: { $0.range.upperBound > end }),
+                       followingToken.range.lowerBound < end {
+                        continue
+                    }
+                    result += rule.replacement
+                    if let last = rule.replacement.last(where: { !$0.isWhitespace }) {
+                        sentenceStart = ".!?".contains(last)
+                    }
+                    cursor = end
+                    continue transcript
+                }
+            }
+
+            if let token = nextToken, token.range.contains(cursor) {
+                cursor = token.range.upperBound
+                if let word = token.output.word {
+                    if options.removeFillers && fillers.contains(word.lowercased()) {
+                        cursor = skipFillerSeparator(
+                            in: source, from: cursor, result: &result,
+                            sentenceStart: sentenceStart, openingDelimiters: openingDelimiters
+                        )
+                        continue
+                    }
+                    if options.capitalizeSentences && sentenceStart,
+                       let first = word.first, first.isLetter, first.isLowercase,
+                       word.allSatisfy({ ($0.isLetter && $0.isLowercase) || $0 == "'" || $0 == "’" }) {
+                        result += first.uppercased()
+                        result += word.dropFirst()
+                        sentenceStart = false
+                        continue
+                    }
+                }
+                result += token.output.0
+                sentenceStart = false
+                continue
+            }
+
+            let character = source[cursor]
+            cursor = source.index(after: cursor)
+            result.append(character)
+            if endsSentence(source, at: cursor) {
+                sentenceStart = true
+            } else if !character.isWhitespace && !openingDelimiters.contains(character) {
+                sentenceStart = false
+            }
+        }
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func contextualVocabulary(from rules: [Rule]) -> [String] {
+        var seen = Set<String>()
+        return rules.compactMap { rule in
+            let value = rule.replacement
+            guard rule.enabled, !rule.isSnippet, value.count <= 64,
+                  rule.trigger.contains(where: { !$0.isWhitespace }),
+                  value.contains(where: { !$0.isWhitespace }),
+                  value.rangeOfCharacter(from: .newlines) == nil, seen.insert(value).inserted else { return nil }
+            return value
+        }
+    }
+
+    private static func isWordCharacter(_ character: Character) -> Bool {
+        character.isLetter || character.isNumber || character == "_"
+    }
+
+    private static func endsSentence(_ source: String, at index: String.Index) -> Bool {
+        index < source.endIndex && source[index].isWhitespace && ".!?".contains(source[source.index(before: index)])
+    }
+
+    private static func skipFillerSeparator(
+        in source: String, from end: String.Index, result: inout String,
+        sentenceStart: Bool, openingDelimiters: String
+    ) -> String.Index {
+        var next = end
+        if next < source.endIndex && source[next] == "," {
+            next = source.index(after: next)
+        }
+        let separatorStart = next
+        while next < source.endIndex && source[next].isWhitespace && !source[next].isNewline {
+            next = source.index(after: next)
+        }
+        if next == source.endIndex || source[next].isNewline || ".,!?;:)]}".contains(source[next]) {
+            while let last = result.last, last.isWhitespace && !last.isNewline {
+                result.removeLast()
+            }
+            if result.last == "," {
+                result.removeLast()
+                while let last = result.last, last.isWhitespace && !last.isNewline {
+                    result.removeLast()
+                }
+            }
+            if sentenceStart, next < source.endIndex, ".!?".contains(source[next]) {
+                return source.index(after: next)
+            }
+            return next
+        }
+        if let last = result.last, !last.isWhitespace, !openingDelimiters.contains(last) {
+            return separatorStart
+        }
+        return next
+    }
+}
