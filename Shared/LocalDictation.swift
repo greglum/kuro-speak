@@ -74,7 +74,8 @@ enum LocalSpeech {
 
 @MainActor
 final class DictationMicrophone {
-    private let engine = AVAudioEngine()
+    private var engine: AVAudioEngine?
+    private var engineID: UUID?
     private let recording = RecordingFile()
     private let recordingDirectory: URL
     private var format: AVAudioFormat?
@@ -82,7 +83,7 @@ final class DictationMicrophone {
     private var configurationObserver: (any NSObjectProtocol)?
 
     var onInterruption: (@MainActor () -> Void)?
-    var isActive: Bool { format != nil && engine.isRunning }
+    var isActive: Bool { format != nil && engine?.isRunning == true }
 
     init(temporaryDirectory: URL = FileManager.default.temporaryDirectory) {
         let bundle = Bundle.main.bundleIdentifier ?? "com.greglum.promptdictation"
@@ -91,12 +92,7 @@ final class DictationMicrophone {
     }
 
     isolated deinit {
-        removeConfigurationObserver()
-        if format != nil {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-            format = nil
-        }
+        tearDownEngine()
         try? recording.close()
         if let fileURL {
             try? FileManager.default.removeItem(at: fileURL)
@@ -111,12 +107,10 @@ final class DictationMicrophone {
     }
 
     func activate() throws {
-        if format != nil {
-            if engine.isRunning { return }
-            engine.inputNode.removeTap(onBus: 0)
-            format = nil
-        }
-        removeConfigurationObserver()
+        if format != nil, engine?.isRunning == true { return }
+        tearDownEngine()
+        let engine = AVAudioEngine()
+        let id = UUID()
         let input = engine.inputNode
         let inputFormat = input.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
@@ -127,24 +121,40 @@ final class DictationMicrophone {
             forName: .AVAudioEngineConfigurationChange,
             object: engine,
             queue: nil
-        ) { [weak self] _ in
+        ) { [weak self, id] _ in
             Task { @MainActor [weak self] in
-                self?.handleConfigurationChange()
+                self?.handleConfigurationChange(for: id)
             }
         }
         do {
             try engine.start()
+            self.engine = engine
+            self.engineID = id
             format = inputFormat
         } catch {
             removeConfigurationObserver()
             input.removeTap(onBus: 0)
+            engine.stop()
             throw error
         }
     }
 
-    private func handleConfigurationChange() {
-        guard format != nil, !engine.isRunning else { return }
+    private func handleConfigurationChange(for id: UUID) {
+        guard engineID == id, format != nil, engine?.isRunning != true else { return }
         onInterruption?()
+    }
+
+    private func tearDownEngine() {
+        removeConfigurationObserver()
+        engineID = nil
+        if let engine {
+            if format != nil {
+                engine.inputNode.removeTap(onBus: 0)
+            }
+            engine.stop()
+            self.engine = nil
+            format = nil
+        }
     }
 
     private func removeConfigurationObserver() {
@@ -155,7 +165,7 @@ final class DictationMicrophone {
     }
 
     func begin() throws {
-        guard let format, engine.isRunning else { throw DictationError.microphoneUnavailable }
+        guard let format, engine?.isRunning == true else { throw DictationError.microphoneUnavailable }
         let directory = recordingDirectory
         try FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
@@ -210,12 +220,7 @@ final class DictationMicrophone {
     }
 
     func deactivate() {
-        removeConfigurationObserver()
-        if format != nil {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-            format = nil
-        }
+        tearDownEngine()
         try? recording.close()
         if let fileURL {
             try? FileManager.default.removeItem(at: fileURL)
