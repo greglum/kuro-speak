@@ -135,9 +135,13 @@ struct KeyboardSession {
     }
 
     private func write(_ value: some Encodable, _ name: String) throws {
+        var destination = container.appendingPathComponent(name)
         try JSONEncoder().encode(value).write(
-            to: container.appendingPathComponent(name),
+            to: destination,
             options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
         )
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try destination.setResourceValues(values)
     }
 }
