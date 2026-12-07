@@ -16,6 +16,7 @@ targets:
     sources:
       - Mac
       - Shared/LocalDictation.swift
+      - Shared/TranscriptPolish.swift
     settings:
       base:
         PRODUCT_NAME: Kuro Speak

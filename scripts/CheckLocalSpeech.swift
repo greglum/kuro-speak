@@ -10,6 +10,7 @@ struct CheckLocalSpeech {
         let temp = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
         try checkRecordingCleanup(in: temp)
         try checkKeyboardSession(in: temp)
+        try runTranscriptPolishChecks()
         if offline { return }
         try await LocalSpeech.prepare()
         try await checkEmptyAndSilentRecordings(in: temp)
