@@ -131,6 +131,7 @@ final class MacDictation {
     }
 
     func requestAccessibility() {
+        clearFailure()
         // The Objective-C SDK imports this constant as a mutable global.
         let prompt = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         AXIsProcessTrustedWithOptions(prompt)
@@ -138,6 +139,7 @@ final class MacDictation {
     }
 
     func openMicrophoneSettings() {
+        clearFailure()
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
     }
 
@@ -272,7 +274,7 @@ final class MacDictation {
                 destination = InsertionTarget.current()
                 if destination == nil {
                     missingDestinationStatus = accessibilityEnabled
-                        ? "No editable text field focused. Transcript ready to copy."
+                        ? "Could not target the focused field. Transcript ready to copy."
                         : "Enable insertion in other apps to auto-insert. Transcript ready to copy."
                 } else {
                     missingDestinationStatus = nil
