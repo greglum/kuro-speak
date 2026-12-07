@@ -296,8 +296,8 @@ final class MacDictation {
         switch phase {
         case .idle:
             guard canStart else {
-                if trigger == .shortcut { NSSound.beep() }
                 status = "Copy or discard the previous transcript in the menu."
+                if trigger == .shortcut { NSSound.beep(); announce(status) }
                 return
             }
             clearFailure()
@@ -321,10 +321,11 @@ final class MacDictation {
             preparation = Task { await start(attempt) }
         case .preparing:
             cancel()
+            if trigger == .shortcut { announce(status) }
         case .recording:
             finish()
         case .processing:
-            if trigger == .shortcut { NSSound.beep() }
+            if trigger == .shortcut { NSSound.beep(); announce(status) }
         }
     }
 
