@@ -8,7 +8,7 @@ struct PromptDictationMac: App {
     @State private var dictation = MacDictation()
 
     var body: some Scene {
-        MenuBarExtra("Kuro Speak", systemImage: dictation.symbol) {
+        MenuBarExtra {
             Text(dictation.status)
             if let shortcutError = dictation.shortcutError {
                 Text(shortcutError)
@@ -43,6 +43,8 @@ struct PromptDictationMac: App {
                 NSApplication.shared.terminate(nil)
             }
             .keyboardShortcut("q")
+        } label: {
+            Image(systemName: dictation.symbol).accessibilityLabel(dictation.menuBarLabel)
         }
     }
 }
@@ -92,6 +94,16 @@ final class MacDictation {
         case .preparing: "ellipsis.circle"
         case .recording: "mic.fill"
         case .processing: "ellipsis.bubble"
+        }
+    }
+    var menuBarLabel: String {
+        switch phase {
+        case .idle:
+            if pendingText != nil { return "Kuro Speak, Transcript ready" }
+            return showsFailure ? "Kuro Speak, Error" : "Kuro Speak"
+        case .preparing: return "Kuro Speak, Preparing"
+        case .recording: return "Kuro Speak, Recording"
+        case .processing: return "Kuro Speak, Transcribing"
         }
     }
 
@@ -167,6 +179,18 @@ final class MacDictation {
         if let newStatus { status = newStatus }
     }
 
+    private func announce(_ message: String) {
+        guard NSWorkspace.shared.isVoiceOverEnabled, let app = NSApp else { return }
+        NSAccessibility.post(
+            element: app,
+            notification: .announcementRequested,
+            userInfo: [
+                .announcement: message,
+                .priority: NSAccessibilityPriorityLevel.high.rawValue,
+            ]
+        )
+    }
+
     private func clearFailure() {
         failureIndicator?.cancel()
         failureIndicator = nil
@@ -178,6 +202,7 @@ final class MacDictation {
         clearFailure()
         status = message
         if trigger == .shortcut { NSSound.beep() }
+        announce(message)
         let token = UUID()
         failureToken = token
         showsFailure = true
@@ -200,7 +225,9 @@ final class MacDictation {
         pendingTimer = Task { [weak self] in
             try? await Task.sleep(until: deadline, clock: .continuous)
             guard !Task.isCancelled, let self, self.pendingToken == token else { return }
-            self.clearPending(status: "Transcript cleared after 45 seconds.")
+            let expired = "Transcript cleared from the Kuro Speak menu after 45 seconds."
+            self.clearPending(status: expired)
+            self.announce(expired)
         }
     }
 
@@ -213,6 +240,7 @@ final class MacDictation {
             clearPending(status: "Transcript copied")
         } else {
             status = "Could not copy the transcript."
+            announce(status)
         }
     }
 
@@ -222,10 +250,14 @@ final class MacDictation {
     }
 
     func cancel() {
-        let wasProcessing = isProcessing
+        let canceledPhase = phase
         clearFailure()
         resetSession()
-        status = wasProcessing ? "Transcription canceled" : "Recording canceled"
+        switch canceledPhase {
+        case .preparing: status = "Preparation canceled"
+        case .processing: status = "Transcription canceled"
+        default: status = "Recording canceled"
+        }
     }
 
     func cleanupForTermination() {
@@ -316,7 +348,7 @@ final class MacDictation {
             limit = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(180))
                 guard !Task.isCancelled else { return }
-                self?.finish()
+                self?.finish(reachedLimit: true)
             }
         } catch {
             guard phase == .preparing(attempt) else { return }
@@ -327,20 +359,24 @@ final class MacDictation {
         }
     }
 
-    private func finish() {
+    private func finish(reachedLimit: Bool = false) {
         guard phase == .recording else { return }
         limit?.cancel()
         limit = nil
+        let activeTrigger = trigger
         let attempt = UUID()
         phase = .processing(attempt)
         status = "Transcribing…"
         do {
             let url = try microphone.finish()
             microphone.deactivate()
+            if reachedLimit {
+                if activeTrigger == .shortcut { NSSound.beep() }
+                announce("Recording stopped at 3-minute limit.")
+            }
             processingURL = url
             processing = Task { await deliver(url, attempt: attempt) }
         } catch {
-            let activeTrigger = trigger
             cancel()
             signalFailure(error.localizedDescription, from: activeTrigger)
         }
@@ -362,17 +398,40 @@ final class MacDictation {
         do {
             let text = try await LocalSpeech.transcribe(url)
             guard phase == .processing(attempt), !Task.isCancelled else { return }
+            let hadDestination = destination != nil
+            let activeTrigger = trigger
             switch destination?.insert(text) ?? .manualCopy {
             case .inserted:
                 status = "Transcript inserted"
+                announce("Transcript inserted")
             case .pasteRequested:
                 status = "Paste requested. Transcript is on the clipboard."
+                announce("Paste requested. Transcript is on the clipboard.")
             case .clipboardOnly:
-                retainPending(text, status: "Destination changed. Transcript is on this Mac’s clipboard.")
+                let msg = "Destination changed. Transcript is on this Mac’s clipboard."
+                retainPending(text, status: msg)
+                if activeTrigger == .shortcut { NSSound.beep() }
+                announce(msg)
+            case .focusChanged:
+                let msg = "Destination changed. Transcript ready to copy."
+                retainPending(text, status: msg)
+                if activeTrigger == .shortcut { NSSound.beep() }
+                announce(msg)
+            case .clipboardChanged:
+                let msg = "Clipboard changed while recording. Transcript ready to copy."
+                retainPending(text, status: msg)
+                if activeTrigger == .shortcut { NSSound.beep() }
+                announce(msg)
             case .manualCopy:
-                retainPending(text, status: missingDestinationStatus ?? "Transcript ready to copy")
+                let msg = missingDestinationStatus ?? "Transcript ready to copy"
+                retainPending(text, status: msg)
+                if activeTrigger == .shortcut, hadDestination { NSSound.beep() }
+                announce(msg)
             case .unconfirmed:
-                retainPending(text, status: "Check the destination before copying the transcript.")
+                let msg = "Check the destination before copying the transcript."
+                retainPending(text, status: msg)
+                if activeTrigger == .shortcut { NSSound.beep() }
+                announce(msg)
             }
         } catch {
             guard phase == .processing(attempt), !Task.isCancelled else { return }

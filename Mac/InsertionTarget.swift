@@ -5,7 +5,7 @@ import Foundation
 
 @MainActor
 struct InsertionTarget {
-    enum Outcome { case inserted, pasteRequested, clipboardOnly, manualCopy, unconfirmed }
+    enum Outcome { case inserted, pasteRequested, clipboardOnly, focusChanged, clipboardChanged, manualCopy, unconfirmed }
 
     private static let messagingTimeout: Float = 0.5
 
@@ -33,12 +33,12 @@ struct InsertionTarget {
     }
 
     func insert(_ text: String) -> Outcome {
-        guard isStillFocused else { return .manualCopy }
+        guard isStillFocused else { return .focusChanged }
 
         let selectedText = kAXSelectedTextAttribute as CFString
         var canSet: DarwinBoolean = false
         if AXUIElementIsAttributeSettable(field, selectedText, &canSet) == .success, canSet.boolValue {
-            guard isStillFocused else { return .manualCopy }
+            guard isStillFocused else { return .focusChanged }
             switch AXUIElementSetAttributeValue(field, selectedText, text as CFString) {
             case .success: return .inserted
             case .attributeUnsupported, .notImplemented: break
@@ -51,16 +51,17 @@ struct InsertionTarget {
         guard let source = CGEventSource(stateID: .privateState),
               let pasteKey = Self.pasteKeyCode(),
               let down = CGEvent(keyboardEventSource: source, virtualKey: pasteKey, keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: pasteKey, keyDown: false),
-              isStillFocused, clipboard.changeCount == clipboardChangeCount else { return .manualCopy }
+              let up = CGEvent(keyboardEventSource: source, virtualKey: pasteKey, keyDown: false) else { return .manualCopy }
+        guard isStillFocused else { return .focusChanged }
+        guard clipboard.changeCount == clipboardChangeCount else { return .clipboardChanged }
         let count = clipboard.prepareForNewContents(with: .currentHostOnly)
-        guard clipboard.setString(text, forType: .string), clipboard.changeCount == count else {
-            return .manualCopy
-        }
+        let wroteString = clipboard.setString(text, forType: .string)
+        guard clipboard.changeCount == count else { return .clipboardChanged }
+        guard wroteString else { return .manualCopy }
         // Keep programmatic auto-paste transcripts out of third-party clipboard history managers.
         _ = clipboard.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
         let destinationMatches = isStillFocused
-        guard clipboard.changeCount == count else { return .manualCopy }
+        guard clipboard.changeCount == count else { return .clipboardChanged }
         guard destinationMatches else { return .clipboardOnly }
 
         down.flags = .maskCommand
