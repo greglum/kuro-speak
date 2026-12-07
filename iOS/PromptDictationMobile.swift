@@ -8,7 +8,7 @@ struct PromptDictationMobile: App {
 
     @ViewBuilder private var transcriptActions: some View {
         if let transcript = dictation.transcript {
-            Text(transcript).textSelection(.enabled)
+            Text(transcript)
             Button("Copy Transcript") { dictation.copy() }
             Button("Discard Transcript", role: .destructive) { dictation.discard() }
         }
