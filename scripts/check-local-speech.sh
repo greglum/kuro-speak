@@ -220,24 +220,25 @@ check_plist(Path("Configuration/Keyboard.plist"), {"NSExtension/NSExtensionAttri
 
 prepare = ["prepareForNewContents", "(", "with", ":", ".", "currentHostOnly", ")"]
 writes = {"setString", "setData", "writeObjects"}
-for path in sorted(Path("Mac").rglob("*.swift")):
-    source, matches, tokens = swift_tokens(path)
-    if "NSPasteboard" not in tokens:
-        continue
-    prepared = False
-    for i, token in enumerate(tokens[:-1]):
-        if token in ("func", "init", "deinit"):
-            prepared = False
-        if tokens[i:i + len(prepare)] == prepare:
-            prepared = True
-        if tokens[i + 1] != "(":
+for rel_dir in ("Mac", "Shared"):
+    for path in sorted(Path(rel_dir).rglob("*.swift")):
+        source, matches, tokens = swift_tokens(path)
+        if "NSPasteboard" not in tokens:
             continue
-        if token == "clearContents":
-            line = source.count("\n", 0, matches[i].start()) + 1
-            fail(path, line, "NSPasteboard must use prepareForNewContents(with: .currentHostOnly) instead of clearContents()")
-        if token in writes and not prepared:
-            line = source.count("\n", 0, matches[i].start()) + 1
-            fail(path, line, f"NSPasteboard {token} requires prepareForNewContents(with: .currentHostOnly)")
+        prepared = False
+        for i, token in enumerate(tokens[:-1]):
+            if token in ("func", "init", "deinit") and (i == 0 or tokens[i - 1] != "."):
+                prepared = False
+            if tokens[i:i + len(prepare)] == prepare:
+                prepared = True
+            if tokens[i + 1] != "(":
+                continue
+            if token == "clearContents":
+                line = source.count("\n", 0, matches[i].start()) + 1
+                fail(path, line, "NSPasteboard must use prepareForNewContents(with: .currentHostOnly) instead of clearContents()")
+            if token in writes and not prepared:
+                line = source.count("\n", 0, matches[i].start()) + 1
+                fail(path, line, f"NSPasteboard {token} requires prepareForNewContents(with: .currentHostOnly)")
 
 def split_top_level(tokens, sep=","):
     parts, cur, depth = [], [], 0
@@ -304,7 +305,7 @@ prepared_scopes = [set()]
 shadowed_scopes = [set()]
 wrote_transient = False
 for i, token in enumerate(ins_tokens):
-    if token in ("func", "init", "deinit"):
+    if token in ("func", "init", "deinit") and (i == 0 or ins_tokens[i - 1] != "."):
         prepared_scopes = [set()]
         shadowed_scopes = [set()]
     elif token == "{":
@@ -339,24 +340,25 @@ if not wrote_transient:
     fail(insertion_path, 1, 'automatic Mac pasteboard writes must call setData(..., forType: .init("org.nspasteboard.TransientType")) on the prepared pasteboard')
 
 ios_direct_writes = {"string", "strings", "items", "url", "urls", "image", "images", "color", "colors"}
-for path in sorted(Path("iOS").rglob("*.swift")):
-    source, matches, tokens = swift_tokens(path)
-    if "UIPasteboard" not in tokens:
-        continue
-    ios_receivers = pasteboard_receivers(tokens, "UIPasteboard")
-    for i, token in enumerate(tokens[:-1]):
-        if i == 0 or tokens[i - 1] != "." or receiver_key(tokens, i - 1, ios_receivers) is None:
+for rel_dir in ("iOS", "Keyboard", "Shared"):
+    for path in sorted(Path(rel_dir).rglob("*.swift")):
+        source, matches, tokens = swift_tokens(path)
+        if "UIPasteboard" not in tokens:
             continue
-        if token in ios_direct_writes and tokens[i + 1] == "=":
-            line = source.count("\n", 0, matches[i].start()) + 1
-            fail(path, line, f"UIPasteboard.{token} = syncs via Universal Clipboard; use setItems(..., options: [.localOnly: true])")
-        if token in ("setValue", "setData", "addItems") and tokens[i + 1] == "(":
-            line = source.count("\n", 0, matches[i].start()) + 1
-            fail(path, line, f"UIPasteboard.{token} syncs via Universal Clipboard; use setItems(..., options: [.localOnly: true])")
-        if token == "setItems" and tokens[i + 1] == "(":
-            if not has_literal_local_only_true(call_args(tokens, i + 1)):
+        ios_receivers = pasteboard_receivers(tokens, "UIPasteboard")
+        for i, token in enumerate(tokens[:-1]):
+            if i == 0 or tokens[i - 1] != "." or receiver_key(tokens, i - 1, ios_receivers) is None:
+                continue
+            if token in ios_direct_writes and tokens[i + 1] == "=" and tokens[i + 2:i + 3] != ["="]:
                 line = source.count("\n", 0, matches[i].start()) + 1
-                fail(path, line, "UIPasteboard.setItems must explicitly pass options: [.localOnly: true]")
+                fail(path, line, f"UIPasteboard.{token} = syncs via Universal Clipboard; use setItems(..., options: [.localOnly: true])")
+            if token in ("setValue", "setData", "addItems") and tokens[i + 1] == "(":
+                line = source.count("\n", 0, matches[i].start()) + 1
+                fail(path, line, f"UIPasteboard.{token} syncs via Universal Clipboard; use setItems(..., options: [.localOnly: true])")
+            if token == "setItems" and tokens[i + 1] == "(":
+                if not has_literal_local_only_true(call_args(tokens, i + 1)):
+                    line = source.count("\n", 0, matches[i].start()) + 1
+                    fail(path, line, "UIPasteboard.setItems must explicitly pass options: [.localOnly: true]")
 
 forbidden_net = {"URLSession", "NWConnection", "CFNetwork", "Alamofire"}
 for rel_dir in ("Shared", "Mac", "iOS", "Keyboard"):
