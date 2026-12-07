@@ -112,10 +112,17 @@ final class MobileDictation {
         startupTask = nil
         heartbeat?.cancel()
         heartbeat = nil
+        let wasRecovery = wasActive && phase == .recovery
+        let wasDelivering = wasActive && phase == .delivering
         var endMessage = message
-        if keepTranscription, let job = transcriptionID, !beginBackgroundTranscription(for: job) {
-            clearTranscription()
-            endMessage = "Transcription stopped in the background. Start a new session when ready."
+        var keptTranscription = false
+        if keepTranscription, let job = transcriptionID {
+            if !beginBackgroundTranscription(for: job) {
+                clearTranscription()
+                endMessage = "Transcription stopped in the background. Start a new session when ready."
+            } else {
+                keptTranscription = true
+            }
         } else if !keepTranscription {
             clearTranscription()
         }
@@ -123,6 +130,15 @@ final class MobileDictation {
         session = nil
         lastDelivery = nil
         let retained = (wasActive && preserveTranscript && !alreadyCompleted) ? (transcript ?? deliveryText) : nil
+        if endMessage == nil {
+            if keptTranscription {
+                endMessage = "Session ended. Finishing transcription below."
+            } else if retained != nil {
+                endMessage = (wasRecovery || wasDelivering)
+                    ? "Insertion wasn’t confirmed. Check the draft before copying the transcript."
+                    : "Session ended. Copy or discard the transcript below."
+            }
+        }
         delivery = nil
         deliveryText = nil
         transport?.clear()
