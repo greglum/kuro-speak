@@ -7,7 +7,7 @@ for script in "$project_dir"/scripts/*.sh; do
     sh -n "$script"
 done
 
-xcodegen generate --spec "$project_dir/project.yml" --project "$project_dir"
+(cd "$project_dir" && xcodegen generate --spec project.yml)
 
 xcodebuild -project "$project_dir/PromptDictation.xcodeproj" \
     -scheme PromptDictationMac \

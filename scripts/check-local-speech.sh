@@ -62,8 +62,20 @@ def project_value(path):
 
 def check_project(path, expected):
     value, line = project_value(path)
-    if value != expected:
+    if type(value) is not type(expected) or value != expected:
         fail(yaml_path, line, f"{path} must be {expected!r}, found {value!r}")
+
+
+def check_no_config_override(target_prefix, setting, expected):
+    configs, _ = project_value(f"{target_prefix}/settings/configs")
+    if not isinstance(configs, dict):
+        return
+    for config_name, settings in configs.items():
+        if isinstance(settings, dict) and setting in settings:
+            val = settings[setting]
+            _, line = project_value(f"{target_prefix}/settings/configs/{config_name}/{setting}")
+            if type(val) is not type(expected) or val != expected:
+                fail(yaml_path, line, f"{target_prefix}/settings/configs/{config_name}/{setting} must be {expected!r}, found {val!r}")
 
 
 def check_plist(path, expected):
@@ -75,14 +87,66 @@ def check_plist(path, expected):
     except (OSError, plistlib.InvalidFileException, ValueError, ExpatError) as error:
         fail(path, getattr(error, "lineno", 1), f"invalid plist: {error}")
     for key, value in expected.items():
-        actual = plist.get(key) if isinstance(plist, dict) else None
-        if actual != value:
-            key_offset = data.find(f"<key>{key}</key>".encode())
+        actual = plist
+        for part in key.split("/"):
+            actual = actual.get(part) if isinstance(actual, dict) else None
+        if type(actual) is not type(value) or actual != value:
+            leaf = key.split("/")[-1]
+            key_offset = data.find(f"<key>{leaf}</key>".encode())
             line = data.count(b"\n", 0, key_offset) + 1 if key_offset >= 0 else 1
             fail(path, line, f"{key} must be {value!r}, found {actual!r}")
 
 
-swift_token = re.compile(r'//[^\n]*|/\*.*?\*/|""".*?"""|"(?:\\.|[^"\\])*"|`?\w+`?|[^\s]', re.S)
+swift_token = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|`?\w+`?|[^\s]')
+
+
+def strip_swift_comments(source):
+    out = []
+    i, n, depth = 0, len(source), 0
+    while i < n:
+        if depth > 0:
+            if source[i:i + 2] == "/*":
+                depth += 1
+                out.append("  ")
+                i += 2
+            elif source[i:i + 2] == "*/":
+                depth -= 1
+                out.append("  ")
+                i += 2
+            else:
+                out.append("\n" if source[i] == "\n" else " ")
+                i += 1
+            continue
+        if source[i:i + 3] == '"""':
+            end = source.find('"""', i + 3)
+            end = n if end == -1 else end + 3
+            out.append(source[i:end])
+            i = end
+        elif source[i] == '"':
+            j = i + 1
+            while j < n:
+                if source[j] == "\\":
+                    j += 2
+                elif source[j] == '"':
+                    j += 1
+                    break
+                else:
+                    j += 1
+            out.append(source[i:j])
+            i = j
+        elif source[i:i + 2] == "//":
+            j = source.find("\n", i + 2)
+            j = n if j == -1 else j
+            out.append(" " * (j - i))
+            i = j
+        elif source[i:i + 2] == "/*":
+            depth = 1
+            out.append("  ")
+            i += 2
+        else:
+            out.append(source[i])
+            i += 1
+    return "".join(out)
 
 
 def swift_tokens(path):
@@ -90,8 +154,28 @@ def swift_tokens(path):
         source = path.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as error:
         fail(path, 1, str(error))
-    matches = [m for m in swift_token.finditer(source) if not m[0].startswith(("//", "/*"))]
+    cleaned = strip_swift_comments(source)
+    matches = list(swift_token.finditer(cleaned))
     return source, matches, [m[0].strip("`") for m in matches]
+
+
+def call_args(tokens, open_idx):
+    if open_idx >= len(tokens) or tokens[open_idx] != "(":
+        return []
+    depth = 0
+    for j in range(open_idx, len(tokens)):
+        if tokens[j] == "(":
+            depth += 1
+        elif tokens[j] == ")":
+            depth -= 1
+            if depth == 0:
+                return tokens[open_idx + 1:j]
+    return tokens[open_idx + 1:]
+
+
+def contains_subseq(seq, sub):
+    m = len(sub)
+    return any(seq[i:i + m] == sub for i in range(len(seq) - m + 1))
 
 
 session_path = Path("Shared/KeyboardSession.swift")
@@ -128,8 +212,11 @@ for target in ("Mobile", "Keyboard"):
     check_plist(Path(f"Configuration/{target}.plist"), version_values)
 
 check_project("targets/PromptDictationMac/settings/base/GENERATE_INFOPLIST_FILE", True)
+check_no_config_override("targets/PromptDictationMac", "GENERATE_INFOPLIST_FILE", True)
 check_project("targets/PromptDictationKeyboard/settings/base/APPLICATION_EXTENSION_API_ONLY", True)
+check_no_config_override("targets/PromptDictationKeyboard", "APPLICATION_EXTENSION_API_ONLY", True)
 check_project("targets/PromptDictationKeyboard/info/properties/NSExtension/NSExtensionAttributes/RequestsOpenAccess", True)
+check_plist(Path("Configuration/Keyboard.plist"), {"NSExtension/NSExtensionAttributes/RequestsOpenAccess": True})
 
 prepare = ["prepareForNewContents", "(", "with", ":", ".", "currentHostOnly", ")"]
 writes = {"setString", "setData", "writeObjects"}
@@ -152,21 +239,124 @@ for path in sorted(Path("Mac").rglob("*.swift")):
             line = source.count("\n", 0, matches[i].start()) + 1
             fail(path, line, f"NSPasteboard {token} requires prepareForNewContents(with: .currentHostOnly)")
 
-insertion_path = Path("Mac/InsertionTarget.swift")
-ins_source, _, ins_tokens = swift_tokens(insertion_path)
-if '"org.nspasteboard.TransientType"' not in ins_tokens:
-    fail(insertion_path, 1, 'automatic Mac pasteboard writes must mark "org.nspasteboard.TransientType"')
+def split_top_level(tokens, sep=","):
+    parts, cur, depth = [], [], 0
+    for tok in tokens:
+        if tok in ("(", "[", "{"):
+            depth += 1
+            cur.append(tok)
+        elif tok in (")", "]", "}"):
+            depth = max(0, depth - 1)
+            cur.append(tok)
+        elif tok == sep and depth == 0:
+            parts.append(cur)
+            cur = []
+        else:
+            cur.append(tok)
+    if cur:
+        parts.append(cur)
+    return parts
 
+
+def has_literal_local_only_true(call_tokens):
+    for arg in split_top_level(call_tokens):
+        if len(arg) < 4 or arg[:2] != ["options", ":"] or arg[2] != "[" or arg[-1] != "]":
+            continue
+        for entry in split_top_level(arg[3:-1]):
+            if entry == [".", "localOnly", ":", "true"] or entry == ["UIPasteboard", ".", "OptionsKey", ".", "localOnly", ":", "true"]:
+                return True
+    return False
+
+
+def pasteboard_receivers(tokens, type_name):
+    names = {type_name}
+    for i in range(len(tokens) - 3):
+        if tokens[i] in ("let", "var"):
+            if tokens[i + 2] == ":" and tokens[i + 3] == type_name:
+                names.add(tokens[i + 1])
+            elif tokens[i + 2] == "=" and type_name in tokens[i + 3:i + 8]:
+                names.add(tokens[i + 1])
+    return names
+
+
+def receiver_key(tokens, dot_idx, receivers):
+    if dot_idx < 1:
+        return None
+    prev = tokens[dot_idx - 1]
+    if prev in receivers:
+        return prev
+    if prev == "general" and dot_idx >= 3 and tokens[dot_idx - 2] == "." and tokens[dot_idx - 3] in receivers:
+        return f"{tokens[dot_idx - 3]}.general"
+    return None
+
+
+transient_type_args = {
+    (".", "init", "(", '"org.nspasteboard.TransientType"', ")"),
+    (".", "init", "(", "rawValue", ":", '"org.nspasteboard.TransientType"', ")"),
+    ("NSPasteboard", ".", "PasteboardType", "(", '"org.nspasteboard.TransientType"', ")"),
+    ("NSPasteboard", ".", "PasteboardType", "(", "rawValue", ":", '"org.nspasteboard.TransientType"', ")"),
+}
+
+insertion_path = Path("Mac/InsertionTarget.swift")
+_, _, ins_tokens = swift_tokens(insertion_path)
+mac_receivers = pasteboard_receivers(ins_tokens, "NSPasteboard")
+prepared_scopes = [set()]
+shadowed_scopes = [set()]
+wrote_transient = False
+for i, token in enumerate(ins_tokens):
+    if token in ("func", "init", "deinit"):
+        prepared_scopes = [set()]
+        shadowed_scopes = [set()]
+    elif token == "{":
+        prepared_scopes.append(set())
+        shadowed_scopes.append(set())
+    elif token == "}":
+        if len(prepared_scopes) > 1:
+            prepared_scopes.pop()
+            shadowed_scopes.pop()
+    elif token in ("let", "var") and i + 1 < len(ins_tokens):
+        shadowed_scopes[-1].add(ins_tokens[i + 1])
+        prepared_scopes[-1].discard(ins_tokens[i + 1])
+    elif i + 1 < len(ins_tokens) and ins_tokens[i:i + len(prepare)] == prepare and i > 0 and ins_tokens[i - 1] == ".":
+        recv = receiver_key(ins_tokens, i - 1, mac_receivers)
+        if recv:
+            prepared_scopes[-1].add(recv)
+    elif i + 1 < len(ins_tokens) and token == "setData" and i > 0 and ins_tokens[i - 1] == "." and ins_tokens[i + 1] == "(":
+        recv = receiver_key(ins_tokens, i - 1, mac_receivers)
+        is_prepared = False
+        if recv:
+            for p_scope, s_scope in zip(reversed(prepared_scopes), reversed(shadowed_scopes)):
+                if recv in p_scope:
+                    is_prepared = True
+                    break
+                if recv in s_scope:
+                    break
+        if is_prepared:
+            for arg in split_top_level(call_args(ins_tokens, i + 1)):
+                if arg[:2] == ["forType", ":"] and tuple(arg[2:]) in transient_type_args:
+                    wrote_transient = True
+if not wrote_transient:
+    fail(insertion_path, 1, 'automatic Mac pasteboard writes must call setData(..., forType: .init("org.nspasteboard.TransientType")) on the prepared pasteboard')
+
+ios_direct_writes = {"string", "strings", "items", "url", "urls", "image", "images", "color", "colors"}
 for path in sorted(Path("iOS").rglob("*.swift")):
     source, matches, tokens = swift_tokens(path)
     if "UIPasteboard" not in tokens:
         continue
-    if "localOnly" not in tokens:
-        fail(path, 1, "UIPasteboard writes must set .localOnly: true via setItems(_:options:)")
-    for i, token in enumerate(tokens[:-2]):
-        if token == "string" and tokens[i + 1] == "=" and i > 0 and tokens[i - 1] == ".":
+    ios_receivers = pasteboard_receivers(tokens, "UIPasteboard")
+    for i, token in enumerate(tokens[:-1]):
+        if i == 0 or tokens[i - 1] != "." or receiver_key(tokens, i - 1, ios_receivers) is None:
+            continue
+        if token in ios_direct_writes and tokens[i + 1] == "=":
             line = source.count("\n", 0, matches[i].start()) + 1
-            fail(path, line, "UIPasteboard.string = syncs via Universal Clipboard; use setItems(..., options: [.localOnly: true])")
+            fail(path, line, f"UIPasteboard.{token} = syncs via Universal Clipboard; use setItems(..., options: [.localOnly: true])")
+        if token in ("setValue", "setData", "addItems") and tokens[i + 1] == "(":
+            line = source.count("\n", 0, matches[i].start()) + 1
+            fail(path, line, f"UIPasteboard.{token} syncs via Universal Clipboard; use setItems(..., options: [.localOnly: true])")
+        if token == "setItems" and tokens[i + 1] == "(":
+            if not has_literal_local_only_true(call_args(tokens, i + 1)):
+                line = source.count("\n", 0, matches[i].start()) + 1
+                fail(path, line, "UIPasteboard.setItems must explicitly pass options: [.localOnly: true]")
 
 forbidden_net = {"URLSession", "NWConnection", "CFNetwork", "Alamofire"}
 for rel_dir in ("Shared", "Mac", "iOS", "Keyboard"):
@@ -181,10 +371,27 @@ for rel_dir in ("Shared", "Mac", "iOS", "Keyboard"):
             fail(path, line_count, f"Swift source file has {line_count} lines (limit 450); split by independent behavior")
 
 kb_path = Path("Keyboard/DictationKeyboard.swift")
-kb_source, _, kb_tokens = swift_tokens(kb_path)
-for prio in ("249", "999"):
-    if ["UILayoutPriority", "(", prio, ")"] not in [kb_tokens[i:i + 4] for i in range(len(kb_tokens) - 3)]:
-        fail(kb_path, 1, f"DictationKeyboard must keep UILayoutPriority({prio}) for bottom-row Auto Layout")
+_, _, kb_tokens = swift_tokens(kb_path)
+has_horizontal_249 = any(
+    kb_tokens[i:i + 4] == ["space", ".", "setContentHuggingPriority", "("]
+    and split_top_level(call_args(kb_tokens, i + 3)) == [["UILayoutPriority", "(", "249", ")"], ["for", ":", ".", "horizontal"]]
+    for i in range(len(kb_tokens) - 3)
+)
+if not has_horizontal_249:
+    fail(kb_path, 1, "DictationKeyboard must keep space.setContentHuggingPriority(UILayoutPriority(249), for: .horizontal)")
+if not contains_subseq(kb_tokens, ["UILayoutPriority", "(", "999", ")"]):
+    fail(kb_path, 1, "DictationKeyboard must keep UILayoutPriority(999) for bottom-row Auto Layout")
+
+git_md = subprocess.run(["git", "ls-files", "-z", "--", "*.md"], capture_output=True)
+if git_md.returncode == 0:
+    md_files = sorted(Path(p) for p in git_md.stdout.decode("utf-8").split("\0") if p and Path(p).is_file())
+else:
+    ignored_top = {".git", "DerivedData", "PromptDictation.xcodeproj", "Configuration", "build"}
+    md_files = sorted(p for p in Path(".").rglob("*.md") if p.parts[0] not in ignored_top)
+md_bytes = sum(p.stat().st_size for p in md_files)
+if md_bytes > 2048:
+    largest = max(md_files, key=lambda p: p.stat().st_size)
+    fail(largest, 1, f"repository markdown is {md_bytes} bytes (limit 2048); enforce rules in code/scripts instead of prose")
 
 print("Config and privacy checks passed")
 PY
