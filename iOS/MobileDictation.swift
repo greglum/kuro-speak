@@ -119,7 +119,9 @@ final class MobileDictation {
         if keepTranscription, let job = transcriptionID {
             if !beginBackgroundTranscription(for: job) {
                 clearTranscription()
-                endMessage = "Transcription stopped in the background. Start a new session when ready."
+                if endMessage == nil {
+                    endMessage = "Transcription stopped in the background. Start a new session when ready."
+                }
             } else {
                 keptTranscription = true
             }
