@@ -285,6 +285,8 @@ final class DictationKeyboard: UIInputViewController {
             button.configuration?.title = numbers ? alternate : shift ? letter.uppercased() : letter
         }
         symbolsButton?.configuration?.title = numbers ? "ABC" : "123"
+        symbolsButton?.accessibilityValue = numbers ? "numbers" : "letters"
+        if numbers { symbolsButton?.accessibilityTraits.insert(.selected) } else { symbolsButton?.accessibilityTraits.remove(.selected) }
         let shiftActive = !numbers && shift
         shiftButton?.isEnabled = !numbers
         shiftButton?.accessibilityValue = shiftActive ? "on" : "off"
