@@ -84,6 +84,9 @@ end
         if not projects:
             fail(pbxproj_path, 1, "missing PBXProject object")
         for proj in projects:
+            for field in ("projectDirPath", "projectRoot"):
+                if proj.get(field, "") != "":
+                    fail(pbxproj_path, 1, f"PBXProject {field} must be empty, found {proj.get(field)!r}")
             for cid in objs.get(proj.get("buildConfigurationList"), {}).get("buildConfigurations", []):
                 cfg = objs.get(cid, {})
                 if cfg.get("baseConfigurationReference") is not None:
