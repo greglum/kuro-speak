@@ -75,6 +75,11 @@ struct CheckLocalSpeech {
         let deliveryFile = directory.appendingPathComponent("delivery-\(claim.uuidString).json")
         try session.writeDelivery("draft", for: claim, expiresAt: 102.0)
         try session.publish(delivering)
+        let deliveryBackup = try deliveryFile.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+        let sessionBackup = try sessionFile.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+        guard deliveryBackup == true, sessionBackup == true else {
+            throw SessionFixtureError(message: "Session files must be excluded from device backup")
+        }
         guard session.status(now: 103.5) == nil, FileManager.default.fileExists(atPath: deliveryFile.path) else {
             throw SessionFixtureError(message: "Borderline stale delivery should remain until 5s")
         }
