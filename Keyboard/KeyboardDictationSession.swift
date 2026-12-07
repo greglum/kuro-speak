@@ -1,0 +1,148 @@
+import UIKit
+
+extension DictationKeyboard {
+    func refresh() {
+        displayedTicket = nil
+        guard hasFullAccess, let transport, let status = transport.status() else {
+            sendError = nil
+            completedInsertion = nil
+            pendingInsertion = nil
+            let prompt = hasFullAccess
+                ? "Start a keyboard session in Kuro Speak."
+                : "Allow Full Access in Settings to connect."
+            show(prompt, button: "Dictate", enabled: false)
+            return
+        }
+        if let sendError, sendError.ticket == status.ticket, ContinuousClock.now < sendError.until {
+            displayedTicket = status.ticket
+            show("Could not connect to Kuro Speak.", button: "Retry")
+            return
+        }
+        sendError = nil
+        if let pending = pendingInsertion {
+            if !isVisible || view.window == nil || textDocumentProxy.documentIdentifier != pending.document ||
+                ContinuousClock.now >= pending.deadline {
+                pendingInsertion = nil
+            } else if status.phase == .delivering, let delivery = status.delivery,
+                      delivery.claim == pending.claim, KeyboardSession.monotonicNow() < delivery.expiresAt {
+                pendingInsertion = nil
+                requested = nil
+                if let text = transport.takeDelivery(for: delivery.claim) {
+                    completedInsertion = (delivery.claim, ContinuousClock.now.advanced(by: .seconds(2)))
+                    textDocumentProxy.insertText(text)
+                    // A lost completion still expires on the host.
+                    try? transport.send(.init(ticket: status.ticket, action: .completeInsertion(delivery.claim)))
+                    show("Transcript inserted", button: "Done", enabled: false)
+                    return
+                }
+            } else if status.ticket == pending.resultTicket {
+                show("Inserting transcript…", button: "Inserting", enabled: false, announce: false)
+                return
+            } else {
+                pendingInsertion = nil
+            }
+        }
+        if let requested, requested.ticket == status.ticket, ContinuousClock.now < requested.until {
+            switch requested.action {
+            case .start:
+                show("Starting recording…", button: "Starting", enabled: false, announce: false)
+            case .stop:
+                show("Finishing recording…", button: "Stopping", enabled: false, announce: false)
+            case .cancelRecording:
+                show("Canceling recording…", button: "Canceling", enabled: false, announce: false)
+            case .insert:
+                show("Inserting transcript…", button: "Inserting", enabled: false, announce: false)
+            case .completeInsertion:
+                show("Transcript inserted", button: "Done", enabled: false, announce: false)
+            }
+            return
+        }
+        requested = nil
+        displayedTicket = status.ticket
+        if status.phase != .ready, status.phase != .delivering {
+            completedInsertion = nil
+        }
+        switch status.phase {
+        case .ready:
+            if status.message == nil, let completed = completedInsertion, ContinuousClock.now < completed.until {
+                show("Transcript inserted", button: "Dictate", symbol: "mic.fill")
+            } else {
+                completedInsertion = nil
+                show(status.message ?? "Microphone session active", button: "Dictate", symbol: "mic.fill")
+            }
+        case .recording:
+            show("Recording…", button: "Finish", symbol: "stop.fill", canCancel: true)
+        case .processing:
+            show("Transcribing…", button: "Working", enabled: false)
+        case .result:
+            show("Transcript ready", button: "Insert")
+        case .delivering:
+            if status.delivery?.claim == completedInsertion?.claim {
+                show("Transcript inserted", button: "Done", enabled: false)
+            } else {
+                completedInsertion = nil
+                show("Finishing keyboard insertion…", button: "Inserting", enabled: false)
+            }
+        case .recovery:
+            show("Check the draft. Open Kuro Speak to recover the transcript.", button: "Insert", enabled: false)
+        case .failed:
+            show(status.message ?? "Transcription failed.", button: "Retry")
+        }
+    }
+
+    func perform(_ control: Control) {
+        let intendedTicket = pressedTickets.removeValue(forKey: control) ?? displayedTicket
+        // A delayed tap should never perform the next phase's action.
+        guard hasFullAccess, let transport, let status = transport.status(),
+              intendedTicket == status.ticket, displayedTicket == status.ticket else {
+            refresh()
+            return
+        }
+        let effectiveControl = (sendError?.ticket == status.ticket && control == .dictate) ? sendError!.control : control
+        let action: KeyboardSession.Command.Action
+        var insertion: InsertionRequest?
+        switch (effectiveControl, status.phase) {
+        case (.cancel, .recording): action = .cancelRecording
+        case (.dictate, .ready), (.dictate, .failed): action = .start
+        case (.dictate, .recording): action = .stop
+        case (.dictate, .result):
+            guard isVisible, view.window != nil else { return }
+            let request = InsertionRequest(document: textDocumentProxy.documentIdentifier, resultTicket: status.ticket)
+            insertion = request
+            action = .insert(request.claim)
+        default: return
+        }
+        do {
+            try transport.send(.init(ticket: status.ticket, action: action))
+            sendError = nil
+            pendingInsertion = insertion
+            requested = (status.ticket, action, ContinuousClock.now.advanced(by: .seconds(2)))
+            refresh()
+        } catch {
+            sendError = (status.ticket, effectiveControl, ContinuousClock.now.advanced(by: .seconds(2)))
+            show("Could not connect to Kuro Speak.", button: "Retry")
+        }
+    }
+
+    func show(
+        _ text: String,
+        button: String,
+        enabled: Bool = true,
+        symbol: String? = nil,
+        canCancel: Bool = false,
+        announce: Bool = true
+    ) {
+        statusLabel.text = text
+        dictateButton.configuration?.title = button
+        dictateButton.configuration?.image = symbol.flatMap { UIImage(systemName: $0) }
+        dictateButton.configuration?.imagePadding = 6
+        dictateButton.isEnabled = enabled
+        cancelButton.isHidden = !canCancel
+        if announce, isVisible, text != lastAnnouncement {
+            lastAnnouncement = text
+            if UIAccessibility.isVoiceOverRunning {
+                UIAccessibility.post(notification: .announcement, argument: text)
+            }
+        }
+    }
+}
