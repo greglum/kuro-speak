@@ -211,13 +211,21 @@ for key in versions.values():
     if type(value) not in (str, int, float) or not str(value).strip():
         fail(yaml_path, line, f"settings/base/{key} must define a version")
 version_values = {key: f"$({setting})" for key, setting in versions.items()}
+info_paths = {}
 for target in ("Mobile", "Keyboard"):
     prefix = f"targets/PromptDictation{target}"
+    ent_path, ent_line = project_value(f"{prefix}/entitlements/path")
+    if type(ent_path) is not str or not ent_path.strip():
+        fail(yaml_path, ent_line, f"{prefix}/entitlements/path must define a path")
+    info_path, info_line = project_value(f"{prefix}/info/path")
+    if type(info_path) is not str or not info_path.strip():
+        fail(yaml_path, info_line, f"{prefix}/info/path must define a path")
+    info_paths[target] = Path(info_path)
     check_project(f"{prefix}/entitlements/properties/{group_key}", [group])
     for key, value in version_values.items():
         check_project(f"{prefix}/info/properties/{key}", value)
-    check_plist(Path(f"Configuration/{target}.entitlements"), {group_key: [group]})
-    check_plist(Path(f"Configuration/{target}.plist"), version_values)
+    check_plist(Path(ent_path), {group_key: [group]})
+    check_plist(Path(info_path), version_values)
 
 check_project("targets/PromptDictationMac/settings/base/GENERATE_INFOPLIST_FILE", True)
 check_no_config_override("targets/PromptDictationMac", "GENERATE_INFOPLIST_FILE", True)
@@ -230,7 +238,7 @@ keyboard_extension = {
 }
 for key, value in keyboard_extension.items():
     check_project(f"targets/PromptDictationKeyboard/info/properties/{key}", value)
-check_plist(Path("Configuration/Keyboard.plist"), keyboard_extension)
+check_plist(info_paths["Keyboard"], keyboard_extension)
 
 prepare = ["prepareForNewContents", "(", "with", ":", ".", "currentHostOnly", ")"]
 writes = {"setString", "setData", "writeObjects"}

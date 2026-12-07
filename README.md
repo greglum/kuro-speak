@@ -20,6 +20,6 @@ The first full `sh scripts/verify.sh` run may download Apple's on-device English
 
 ## Manual checks
 
-- **Mac focus changes**: start dictation, switch focus to another app or field before finishing; verify text is not pasted into the new target and stays available to copy.
+- **Mac focus changes**: with Accessibility enabled, confirm `⌃⇧Space` inserts into a focused field, then start with `⌃⇧Space` and switch focus before finishing; verify text is not pasted into the new target and stays available to copy.
 - **Signed iOS insertion and mic release**: start a session, dictate into another app via the Kuro Speak keyboard, insert, and end the session; verify text inserts and the orange microphone indicator clears.
 - **Keyboard layout**: switch to an Accessibility Dynamic Type size and toggle the globe key (shown vs. hidden); verify controls stay readable with no overlapping keys or clipped Space/Return row.

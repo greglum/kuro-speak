@@ -29,4 +29,4 @@ xcodebuild -project "$project_dir/PromptDictation.xcodeproj" \
     -destination 'generic/platform=iOS' \
     -quiet build CODE_SIGNING_ALLOWED=NO
 
-sh "$project_dir/scripts/check-local-speech.sh" "$@"
+exec sh "$project_dir/scripts/check-local-speech.sh" "$@"
