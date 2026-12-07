@@ -50,16 +50,66 @@ end
         if type(value) is not type(expected) or value != expected:
             fail(yaml_path, line, f"{path} must be {expected!r}, found {value!r}")
 
-    def check_no_config_override(target_prefix, setting, expected):
-        configs, _ = project_value(f"{target_prefix}/settings/configs")
-        if not isinstance(configs, dict):
-            return
-        for config_name, settings in configs.items():
-            if isinstance(settings, dict) and setting in settings:
-                val = settings[setting]
-                _, line = project_value(f"{target_prefix}/settings/configs/{config_name}/{setting}")
-                if type(val) is not type(expected) or val != expected:
-                    fail(yaml_path, line, f"{target_prefix}/settings/configs/{config_name}/{setting} must be {expected!r}, found {val!r}")
+    def check_no_setting_override(target_prefix, setting, expected):
+        for scope in ("settings", f"{target_prefix}/settings"):
+            node, _ = project_value(scope)
+            if not isinstance(node, dict):
+                continue
+            blocks = []
+            if isinstance(node.get("base"), dict):
+                blocks.append((f"{scope}/base", node["base"]))
+            if isinstance(node.get("configs"), dict):
+                for cfg_name, cfg_settings in node["configs"].items():
+                    if isinstance(cfg_settings, dict):
+                        blocks.append((f"{scope}/configs/{cfg_name}", cfg_settings))
+            direct = {k: v for k, v in node.items() if k not in ("base", "configs", "groups")}
+            if direct:
+                blocks.append((scope, direct))
+            for blk_prefix, blk in blocks:
+                for key, val in blk.items():
+                    if (key == setting or key.startswith(f"{setting}[")) and (type(val) is not type(expected) or val != expected):
+                        _, line = project_value(f"{blk_prefix}/{key}")
+                        fail(yaml_path, line, f"{blk_prefix}/{key} must be {expected!r}, found {val!r}")
+
+    def check_pbxproj_paths(pbxproj_path, expected_targets):
+        try:
+            raw = subprocess.run(
+                ["/usr/bin/plutil", "-convert", "json", "-o", "-", str(pbxproj_path)],
+                check=True, capture_output=True,
+            ).stdout
+            objs = json.loads(raw)["objects"]
+        except (OSError, subprocess.CalledProcessError, KeyError, json.JSONDecodeError) as error:
+            fail(pbxproj_path, 1, f"invalid project.pbxproj: {error}")
+        projects = [obj for obj in objs.values() if obj.get("isa") == "PBXProject"]
+        if not projects:
+            fail(pbxproj_path, 1, "missing PBXProject object")
+        for proj in projects:
+            for cid in objs.get(proj.get("buildConfigurationList"), {}).get("buildConfigurations", []):
+                cfg = objs.get(cid, {})
+                if cfg.get("baseConfigurationReference") is not None:
+                    fail(pbxproj_path, 1, f"project configuration {cfg.get('name')} must not use baseConfigurationReference")
+                for k in cfg.get("buildSettings", {}):
+                    if k in ("INFOPLIST_FILE", "CODE_SIGN_ENTITLEMENTS") or k.startswith(("INFOPLIST_FILE[", "CODE_SIGN_ENTITLEMENTS[")):
+                        fail(pbxproj_path, 1, f"project configuration {cfg.get('name')} must not override {k}")
+        targets = {obj["name"]: obj for obj in objs.values() if obj.get("isa") == "PBXNativeTarget" and "name" in obj}
+        for t_name, expected in expected_targets.items():
+            if t_name not in targets:
+                fail(pbxproj_path, 1, f"missing native target {t_name}")
+            cids = objs.get(targets[t_name].get("buildConfigurationList"), {}).get("buildConfigurations", [])
+            if not cids:
+                fail(pbxproj_path, 1, f"{t_name} has no build configurations")
+            for cid in cids:
+                cfg = objs.get(cid, {})
+                cfg_name = cfg.get("name", cid)
+                if cfg.get("baseConfigurationReference") is not None:
+                    fail(pbxproj_path, 1, f"{t_name} {cfg_name} must not use baseConfigurationReference")
+                bs = cfg.get("buildSettings", {})
+                for setting, want in expected.items():
+                    if bs.get(setting) != want:
+                        fail(pbxproj_path, 1, f"{t_name} {cfg_name} {setting} must be {want!r}, found {bs.get(setting)!r}")
+                    for k, v in bs.items():
+                        if k.startswith(f"{setting}[") and v != want:
+                            fail(pbxproj_path, 1, f"{t_name} {cfg_name} {k} must be {want!r}, found {v!r}")
 
     def check_plist(path, expected, required=False):
         if not path.exists():
@@ -94,27 +144,45 @@ end
         if type(value) is not str or not value.strip():
             fail(yaml_path, line, f"{key} must define a path")
         path = Path(value)
-        if "$" in value or value != value.strip() or path.is_absolute() or ".." in path.parts:
+        if "$" in value or value != value.strip() or path.is_absolute() or ".." in path.parts or path.as_posix() != value:
             fail(yaml_path, line, f"{key} must be a literal relative path without variables, found {value!r}")
         return path
 
-    require_generated = Path("PromptDictation.xcodeproj/project.pbxproj").is_file()
+    for cfg_key in ("configFiles", "targets/PromptDictationMobile/configFiles", "targets/PromptDictationKeyboard/configFiles"):
+        val, line = project_value(cfg_key)
+        if val is not None:
+            fail(yaml_path, line, f"{cfg_key} is not allowed")
+
+    pbxproj_path = Path("PromptDictation.xcodeproj/project.pbxproj")
+    require_generated = pbxproj_path.is_file()
     info_paths = {}
+    pbx_expected = {}
     for target in ("Mobile", "Keyboard"):
         prefix = f"targets/PromptDictation{target}"
         ent_path = project_relpath(f"{prefix}/entitlements/path")
         info_path = project_relpath(f"{prefix}/info/path")
         info_paths[target] = info_path
+        check_no_setting_override(prefix, "CODE_SIGN_ENTITLEMENTS", ent_path.as_posix())
+        check_no_setting_override(prefix, "INFOPLIST_FILE", info_path.as_posix())
+        pbx_expected[f"PromptDictation{target}"] = {
+            "CODE_SIGN_ENTITLEMENTS": ent_path.as_posix(),
+            "INFOPLIST_FILE": info_path.as_posix(),
+        }
         check_project(f"{prefix}/entitlements/properties/{group_key}", [group])
         for key, value in version_values.items():
             check_project(f"{prefix}/info/properties/{key}", value)
-        check_plist(ent_path, {group_key: [group]}, required=require_generated)
-        check_plist(info_path, version_values, required=require_generated)
+
+    if require_generated:
+        check_pbxproj_paths(pbxproj_path, pbx_expected)
+
+    for target in ("Mobile", "Keyboard"):
+        check_plist(Path(pbx_expected[f"PromptDictation{target}"]["CODE_SIGN_ENTITLEMENTS"]), {group_key: [group]}, required=require_generated)
+        check_plist(info_paths[target], version_values, required=require_generated)
 
     check_project("targets/PromptDictationMac/settings/base/GENERATE_INFOPLIST_FILE", True)
-    check_no_config_override("targets/PromptDictationMac", "GENERATE_INFOPLIST_FILE", True)
+    check_no_setting_override("targets/PromptDictationMac", "GENERATE_INFOPLIST_FILE", True)
     check_project("targets/PromptDictationKeyboard/settings/base/APPLICATION_EXTENSION_API_ONLY", True)
-    check_no_config_override("targets/PromptDictationKeyboard", "APPLICATION_EXTENSION_API_ONLY", True)
+    check_no_setting_override("targets/PromptDictationKeyboard", "APPLICATION_EXTENSION_API_ONLY", True)
     keyboard_extension = {
         "NSExtension/NSExtensionPointIdentifier": "com.apple.keyboard-service",
         "NSExtension/NSExtensionPrincipalClass": "$(PRODUCT_MODULE_NAME).DictationKeyboard",
