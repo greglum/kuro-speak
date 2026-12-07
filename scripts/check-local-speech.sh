@@ -11,7 +11,7 @@ fi
 
 project_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 
-python3 "$project_dir/scripts/check-config-and-privacy.py" "$project_dir"
+python3 -B "$project_dir/scripts/check-config-and-privacy.py" "$project_dir"
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/prompt-dictation.XXXXXX")
 child_pid=""
