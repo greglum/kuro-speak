@@ -1,0 +1,37 @@
+# Kuro Speak Desktop 1.0 handoff
+
+Version 1.0.0 uses Swift 6. `project.yml` targets macOS 26 with `PromptDictationMac` and iOS 26 with `PromptDictationMobile` and its embedded `PromptDictationKeyboard`.
+
+## Desktop flow
+
+- `Mac/PromptDictationMac.swift` owns the `MenuBarExtra`. `Mac/MacDictation.swift` coordinates capture, delivery, recovery expiry, and history. `Mac/DictationHotKey.swift` registers Carbon press/release hotkeys and Escape during recording.
+- `Mac/MacDictationSession.swift` connects capture, transcription, cleanup, and delivery. `Mac/SpeechAssets.swift` resolves locales and manages asset reservations and downloads. `Mac/StreamingSpeech.swift` converts PCM and collects final and volatile speech results.
+- `Mac/MacAudioCapture.swift` runs the engine, streams copied PCM buffers, and measures input level. `Mac/AudioInputDevices.swift` lists inputs and resolves device UIDs.
+- `Mac/InsertionTarget.swift` rechecks PID, window, field, and target kind, including selection for direct Accessibility (AX) insertion. It tries AX where possible and falls back to Cmd-V. Recognized terminals receive single-line paste only. `Mac/ClipboardRestore.swift` handles snapshots, restore, and explicit copy.
+- `Mac/MacSettings.swift` stores preferences under `kuroSpeak.*` in `UserDefaults` and manages launch at login. `Mac/DictationHistory.swift` owns recent transcripts. `Mac/TranscriptRewriter.swift` runs optional punctuation and casing cleanup after deterministic polish.
+- `Mac/PermissionStatus.swift` monitors system permissions and Secure Input. `Mac/WindowHost.swift` hosts `Mac/SettingsView.swift`, with shortcut capture in `Mac/ShortcutRecorderField.swift`, and the Setup Guide in `Mac/OnboardingView.swift`. `Mac/DictationHUD.swift` owns the non-activating panel. `Mac/DesignTokens.swift` defines its tokens.
+
+## Shared code and iOS
+
+- `Shared/LocalDictation.swift` defines common errors and the iOS `DictationMicrophone` and `LocalSpeech` flow for temporary `.caf` capture and English transcription. `Shared/TranscriptPolish.swift` supplies Mac vocabulary, snippets, filler removal, and capitalization.
+- `iOS/PromptDictationMobile.swift` hosts the UI. `iOS/MobileDictation.swift` owns mic sessions, transcription, recovery, and keyboard delivery. `Keyboard/DictationKeyboard.swift` lays out the UIKit keys. `Keyboard/KeyboardDictationSession.swift` sends commands and checks the active document and delivery claim before insertion.
+- `Shared/KeyboardSession.swift` uses protected, backup-excluded App Group files with session tickets and expiring one-use claims. The companion owns the mic. The keyboard needs Full Access for the shared container.
+
+## Privacy boundaries
+
+- Audio and transcripts stay on-device with `SpeechAnalyzer` and `SpeechTranscriber`. Apple may download language assets through `AssetInventory`. The app targets use no network client. The local source gate rejects `URLSession`, `NWConnection`, `CFNetwork`, `Alamofire`, and `PrivateCloudComputeLanguageModel`.
+- History stays in memory by default. Opt-in Mac persistence writes `history.json` in Application Support. The directory is set to `0o700`, the file to `0o600`, and both to `isExcludedFromBackup`. Turning persistence off removes the file, with best-effort blanking if deletion fails.
+- Pasteboard snapshots bail out on transient, concealed, auto-generated, promise, unsupported or oversized items, or reads that need permission. Paste can still proceed. Automatic paste writes a transient, host-only item and restores only if the change count still matches. Explicit Copy uses `ClipboardRestore.copyExplicit`. Companion copy uses `.localOnly`.
+- `TranscriptRewriter` uses Apple's on-device Foundation Models only when enabled and available. `RewriteGuard` compares the exact normalized word sequence and checks that protected technical tokens and applicable vocabulary are present verbatim. On rejection, the deterministic polish result is kept.
+- `PermissionMonitor` surfaces Secure Input and delivery checks it again at the target boundary. Swift 6 SIL checks require nonisolated capture taps and reject actor executor checks in emitted closures for both audio paths.
+
+## Verification
+
+- `python3 -B scripts/check-config-and-privacy.py .` checks App Group and target configuration via `scripts/check_project_config.py`, generated metadata when present, clipboard privacy, forbidden APIs, and source and tracked Markdown limits.
+- `sh scripts/check-local-speech.sh --offline` runs that gate, both SIL checks, `scripts/CheckMacDesktop.swift` (settings, history, shortcut, rewrite guard, pasteboard, HUD, windows, permissions), and the offline cases in `scripts/CheckLocalSpeech.swift` (recording cleanup and keyboard transport). The latter also runs the fixtures in `scripts/CheckTranscriptPolish.swift`.
+- `sh scripts/verify.sh --offline` checks shell syntax, generates the project, builds unsigned Mac, iOS simulator, and generic iOS device targets, then runs the offline checks above. `sh scripts/verify.sh` adds speech asset preparation, empty and silent audio checks, and transcription of a synthetic English sentence.
+- `.github/workflows/build.yml` generates the project and runs the three unsigned builds on macOS 26 for pushes to main and pull requests. The local scripts cover the privacy gate and fixtures.
+
+## Next milestone
+
+Provision and sign the companion and extension on a connected iPhone. Test insertion and session teardown in another app. Bring `TranscriptPolish` and shared preference behavior to `iOS/` and `Keyboard/`, keeping the companion's `Shared/LocalDictation.swift` temporary `.caf` capture and transcription flow.
