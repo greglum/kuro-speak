@@ -1,6 +1,11 @@
 #!/bin/sh
 set -eu
 
+if [ "$#" -ne 0 ] && { [ "$#" -ne 1 ] || [ "$1" != "--offline" ]; }; then
+    echo "Usage: $0 [--offline]" >&2
+    exit 2
+fi
+
 project_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 
 for script in "$project_dir"/scripts/*.sh; do

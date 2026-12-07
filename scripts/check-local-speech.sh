@@ -1,6 +1,14 @@
 #!/bin/sh
 set -eu
 
+offline=0
+if [ "$#" -eq 1 ] && [ "$1" = "--offline" ]; then
+    offline=1
+elif [ "$#" -ne 0 ]; then
+    echo "Usage: $0 [--offline]" >&2
+    exit 2
+fi
+
 project_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 
 python3 - "$project_dir" <<'PY'
@@ -215,8 +223,14 @@ check_project("targets/PromptDictationMac/settings/base/GENERATE_INFOPLIST_FILE"
 check_no_config_override("targets/PromptDictationMac", "GENERATE_INFOPLIST_FILE", True)
 check_project("targets/PromptDictationKeyboard/settings/base/APPLICATION_EXTENSION_API_ONLY", True)
 check_no_config_override("targets/PromptDictationKeyboard", "APPLICATION_EXTENSION_API_ONLY", True)
-check_project("targets/PromptDictationKeyboard/info/properties/NSExtension/NSExtensionAttributes/RequestsOpenAccess", True)
-check_plist(Path("Configuration/Keyboard.plist"), {"NSExtension/NSExtensionAttributes/RequestsOpenAccess": True})
+keyboard_extension = {
+    "NSExtension/NSExtensionPointIdentifier": "com.apple.keyboard-service",
+    "NSExtension/NSExtensionPrincipalClass": "$(PRODUCT_MODULE_NAME).DictationKeyboard",
+    "NSExtension/NSExtensionAttributes/RequestsOpenAccess": True,
+}
+for key, value in keyboard_extension.items():
+    check_project(f"targets/PromptDictationKeyboard/info/properties/{key}", value)
+check_plist(Path("Configuration/Keyboard.plist"), keyboard_extension)
 
 prepare = ["prepareForNewContents", "(", "with", ":", ".", "currentHostOnly", ")"]
 writes = {"setString", "setData", "writeObjects"}
@@ -374,6 +388,8 @@ for rel_dir in ("Shared", "Mac", "iOS", "Keyboard"):
 
 kb_path = Path("Keyboard/DictationKeyboard.swift")
 _, _, kb_tokens = swift_tokens(kb_path)
+if not contains_subseq(kb_tokens, ["class", "DictationKeyboard", ":", "UIInputViewController"]):
+    fail(kb_path, 1, "DictationKeyboard must declare class DictationKeyboard: UIInputViewController matching NSExtensionPrincipalClass")
 has_horizontal_249 = any(
     kb_tokens[i:i + 4] == ["space", ".", "setContentHuggingPriority", "("]
     and split_top_level(call_args(kb_tokens, i + 3)) == [["UILayoutPriority", "(", "249", ")"], ["for", ":", ".", "horizontal"]]
@@ -399,7 +415,19 @@ print("Config and privacy checks passed")
 PY
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/prompt-dictation.XXXXXX")
-trap 'rm -rf -- "$scratch"' EXIT
+child_pid=""
+cleanup() {
+    if [ -n "$child_pid" ]; then
+        kill -TERM "$child_pid" 2>/dev/null || true
+        wait "$child_pid" 2>/dev/null || true
+        child_pid=""
+    fi
+    rm -rf -- "$scratch"
+}
+trap cleanup EXIT
+trap 'cleanup; trap - EXIT INT; kill -INT "$$"' INT
+trap 'cleanup; trap - EXIT TERM; kill -TERM "$$"' TERM
+trap 'cleanup; trap - EXIT HUP; kill -HUP "$$"' HUP
 
 xcrun swiftc -swift-version 6 -emit-sil "$project_dir/Shared/LocalDictation.swift" > "$scratch/local.sil"
 if ! awk '
@@ -438,15 +466,18 @@ xcrun swiftc -swift-version 6 \
     "$project_dir/Shared/KeyboardSession.swift" \
     "$project_dir/scripts/CheckLocalSpeech.swift" \
     -o "$scratch/transcribe"
-if [ "${1:-}" = "--offline" ]; then
+if [ "$offline" -eq 1 ]; then
     set -- "" "$scratch" --offline
 else
     say -v Samantha -o "$scratch/fixture.aiff" 'Review the blue and green changes in the Swift project.'
     set -- "$scratch/fixture.aiff" "$scratch"
 fi
 set +e
-/usr/bin/perl -e 'alarm 120; exec @ARGV' "$scratch/transcribe" "$@"
+/usr/bin/perl -e 'alarm 120; exec @ARGV' "$scratch/transcribe" "$@" &
+child_pid=$!
+wait "$child_pid"
 rc=$?
+child_pid=""
 set -e
 if [ "$rc" -eq 142 ]; then
     echo "Local speech fixture timed out after 120s" >&2
