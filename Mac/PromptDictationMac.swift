@@ -8,7 +8,7 @@ struct PromptDictationMac: App {
     @State private var dictation = MacDictation()
 
     var body: some Scene {
-        MenuBarExtra(dictation.menuBarLabel, systemImage: dictation.symbol) {
+        MenuBarExtra {
             Text(dictation.status)
             if let shortcutError = dictation.shortcutError {
                 Text(shortcutError)
@@ -43,6 +43,8 @@ struct PromptDictationMac: App {
                 NSApplication.shared.terminate(nil)
             }
             .keyboardShortcut("q")
+        } label: {
+            Image(systemName: dictation.symbol).accessibilityLabel(dictation.menuBarLabel)
         }
     }
 }
@@ -244,6 +246,7 @@ final class MacDictation {
             clearPending(status: "Transcript copied", clearClipboard: false)
         } else {
             status = "Could not copy the transcript."
+            announce(status)
         }
     }
 
@@ -409,7 +412,7 @@ final class MacDictation {
                 announce("Transcript inserted")
             case .pasteRequested:
                 status = "Paste requested. Transcript is on the clipboard."
-                announce("Transcript pasted")
+                announce("Paste requested. Transcript is on the clipboard.")
             case .clipboardOnly(let changeCount):
                 let msg = "Destination changed. Transcript is on this Mac’s clipboard."
                 retainPending(text, status: msg, clipboardChangeCount: changeCount)

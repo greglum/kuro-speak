@@ -55,8 +55,9 @@ struct InsertionTarget {
         guard isStillFocused else { return .focusChanged }
         guard clipboard.changeCount == clipboardChangeCount else { return .clipboardChanged }
         let count = clipboard.prepareForNewContents(with: .currentHostOnly)
-        guard clipboard.setString(text, forType: .string) else { return .manualCopy }
+        let wroteString = clipboard.setString(text, forType: .string)
         guard clipboard.changeCount == count else { return .clipboardChanged }
+        guard wroteString else { return .manualCopy }
         // Keep programmatic auto-paste transcripts out of third-party clipboard history managers.
         _ = clipboard.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
         let destinationMatches = isStillFocused
