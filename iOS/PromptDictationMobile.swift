@@ -1,17 +1,29 @@
 import AVFoundation
 import SwiftUI
+import UIKit
 
 @main
 struct PromptDictationMobile: App {
     @State private var dictation = MobileDictation()
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
 
     @ViewBuilder private var transcriptActions: some View {
         if let transcript = dictation.transcript {
-            Text(transcript)
-            Button("Copy Transcript") { dictation.copy() }
-            Button("Discard Transcript", role: .destructive) { dictation.discard() }
+            if scenePhase == .active {
+                Text(transcript)
+                Button("Copy Transcript") { dictation.copy() }
+                Button("Discard Transcript", role: .destructive) { dictation.discard() }
+            } else {
+                Text("Transcript hidden while inactive.")
+                    .foregroundStyle(.secondary)
+            }
         }
+    }
+
+    private func announce(_ text: String) {
+        guard scenePhase == .active, UIAccessibility.isVoiceOverRunning else { return }
+        UIAccessibility.post(notification: .announcement, argument: text)
     }
 
     var body: some Scene {
@@ -96,6 +108,18 @@ struct PromptDictationMobile: App {
                     }
                 }
                 .navigationTitle("Kuro Speak")
+                .onChange(of: dictation.phase) { _, phase in
+                    switch phase {
+                    case .recording: announce("Recording")
+                    case .processing: announce("Transcribing")
+                    case .result: announce("Transcript ready")
+                    case .delivering: announce("Finishing keyboard insertion")
+                    case .ready, .recovery, .failed: break
+                    }
+                }
+                .onChange(of: dictation.message) { _, message in
+                    if let message { announce(message) }
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification).receive(on: DispatchQueue.main)) { event in
                 guard event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ==
