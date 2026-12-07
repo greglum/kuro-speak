@@ -371,10 +371,8 @@ final class MacDictation {
         do {
             let url = try microphone.finish()
             microphone.deactivate()
-            if reachedLimit {
-                if activeTrigger == .shortcut { NSSound.beep() }
-                announce("Recording stopped at 3-minute limit.")
-            }
+            if reachedLimit, activeTrigger == .shortcut { NSSound.beep() }
+            announce(reachedLimit ? "Recording stopped at 3-minute limit." : status)
             processingURL = url
             processing = Task { await deliver(url, attempt: attempt) }
         } catch {
