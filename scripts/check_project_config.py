@@ -67,9 +67,13 @@ end
                 blocks.append((scope, direct))
             for blk_prefix, blk in blocks:
                 for key, val in blk.items():
-                    if (key == setting or key.startswith(f"{setting}[")) and (type(val) is not type(expected) or val != expected):
-                        _, line = project_value(f"{blk_prefix}/{key}")
-                        fail(yaml_path, line, f"{blk_prefix}/{key} must be {expected!r}, found {val!r}")
+                    if key == setting or key.startswith(f"{setting}["):
+                        if expected is None:
+                            _, line = project_value(f"{blk_prefix}/{key}")
+                            fail(yaml_path, line, f"{blk_prefix}/{key} must not be set")
+                        if type(val) is not type(expected) or val != expected:
+                            _, line = project_value(f"{blk_prefix}/{key}")
+                            fail(yaml_path, line, f"{blk_prefix}/{key} must be {expected!r}, found {val!r}")
 
     def check_pbxproj_paths(pbxproj_path, expected_targets):
         try:
@@ -99,7 +103,7 @@ end
             if cfg.get("baseConfigurationReference") is not None:
                 fail(pbxproj_path, 1, f"project configuration {cfg.get('name')} must not use baseConfigurationReference")
             for k in cfg.get("buildSettings", {}):
-                if k in ("INFOPLIST_FILE", "CODE_SIGN_ENTITLEMENTS") or k.startswith(("INFOPLIST_FILE[", "CODE_SIGN_ENTITLEMENTS[")):
+                if k in ("INFOPLIST_FILE", "CODE_SIGN_ENTITLEMENTS", "SRCROOT", "PROJECT_DIR") or k.startswith(("INFOPLIST_FILE[", "CODE_SIGN_ENTITLEMENTS[", "SRCROOT[", "PROJECT_DIR[")):
                     fail(pbxproj_path, 1, f"project configuration {cfg.get('name')} must not override {k}")
         target_ids = proj.get("targets")
         if not isinstance(target_ids, list):
@@ -135,6 +139,9 @@ end
                 if cfg.get("baseConfigurationReference") is not None:
                     fail(pbxproj_path, 1, f"{t_name} {cfg_name} must not use baseConfigurationReference")
                 bs = cfg.get("buildSettings", {})
+                for k in bs:
+                    if k in ("SRCROOT", "PROJECT_DIR") or k.startswith(("SRCROOT[", "PROJECT_DIR[")):
+                        fail(pbxproj_path, 1, f"{t_name} {cfg_name} must not set {k}")
                 for setting, want in expected.items():
                     if bs.get(setting) != want:
                         fail(pbxproj_path, 1, f"{t_name} {cfg_name} {setting} must be {want!r}, found {bs.get(setting)!r}")
@@ -195,6 +202,8 @@ end
         info_paths[target] = info_path
         check_no_setting_override(prefix, "CODE_SIGN_ENTITLEMENTS", ent_path.as_posix())
         check_no_setting_override(prefix, "INFOPLIST_FILE", info_path.as_posix())
+        for forbidden in ("SRCROOT", "PROJECT_DIR"):
+            check_no_setting_override(prefix, forbidden, None)
         pbx_expected[f"PromptDictation{target}"] = {
             "CODE_SIGN_ENTITLEMENTS": ent_path.as_posix(),
             "INFOPLIST_FILE": info_path.as_posix(),
