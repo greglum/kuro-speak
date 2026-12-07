@@ -239,7 +239,6 @@ for i, token in enumerate(ins_tokens):
 if not wrote_transient:
     fail(insertion_path, 1, 'automatic Mac pasteboard writes must call setData(..., forType: .init("org.nspasteboard.TransientType")) on the prepared pasteboard')
 
-ios_direct_writes = {"string", "strings", "items", "url", "urls", "image", "images", "color", "colors"}
 for rel_dir in ("iOS", "Keyboard", "Shared"):
     for path in sorted(Path(rel_dir).rglob("*.swift")):
         source, matches, tokens = swift_tokens(path)
@@ -249,16 +248,17 @@ for rel_dir in ("iOS", "Keyboard", "Shared"):
         for i, token in enumerate(tokens[:-1]):
             if i == 0 or tokens[i - 1] != "." or receiver_key(tokens, i - 1, ios_receivers) is None:
                 continue
-            if token in ios_direct_writes and tokens[i + 1] == "=" and tokens[i + 2:i + 3] != ["="]:
+            if tokens[i + 1:i + 3] == ["+", "="] or (tokens[i + 1] == "=" and tokens[i + 2:i + 3] != ["="]):
                 line = source.count("\n", 0, matches[i].start()) + 1
-                fail(path, line, f"UIPasteboard.{token} = syncs via Universal Clipboard; use setItems(..., options: [.localOnly: true])")
-            if token in ("setValue", "setData", "addItems") and tokens[i + 1] == "(":
-                line = source.count("\n", 0, matches[i].start()) + 1
-                fail(path, line, f"UIPasteboard.{token} syncs via Universal Clipboard; use setItems(..., options: [.localOnly: true])")
-            if token == "setItems" and tokens[i + 1] == "(":
-                if not has_literal_local_only_true(call_args(tokens, i + 1)):
+                fail(path, line, f"UIPasteboard.{token} assignment syncs via Universal Clipboard; use setItems(..., options: [.localOnly: true])")
+            elif tokens[i + 1] == "(":
+                if token == "setItems":
+                    if not has_literal_local_only_true(call_args(tokens, i + 1)):
+                        line = source.count("\n", 0, matches[i].start()) + 1
+                        fail(path, line, "UIPasteboard.setItems must explicitly pass options: [.localOnly: true]")
+                else:
                     line = source.count("\n", 0, matches[i].start()) + 1
-                    fail(path, line, "UIPasteboard.setItems must explicitly pass options: [.localOnly: true]")
+                    fail(path, line, f"UIPasteboard.{token}(...) is disallowed; use setItems(..., options: [.localOnly: true])")
 
 forbidden_net = {"URLSession", "NWConnection", "CFNetwork", "Alamofire"}
 for rel_dir in ("Shared", "Mac", "iOS", "Keyboard"):
