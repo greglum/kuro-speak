@@ -212,6 +212,8 @@ end
         for key, value in version_values.items():
             check_project(f"{prefix}/info/properties/{key}", value)
 
+    pbx_expected["PromptDictationKeyboard"]["APPLICATION_EXTENSION_API_ONLY"] = "YES"
+    pbx_expected["PromptDictationMac"] = {"GENERATE_INFOPLIST_FILE": "YES"}
     if require_generated:
         check_pbxproj_paths(pbxproj_path, pbx_expected)
 

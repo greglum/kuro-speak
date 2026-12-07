@@ -7,6 +7,7 @@ import re
 import subprocess
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_project_config
 
 os.chdir(sys.argv[1])
