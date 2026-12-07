@@ -16,6 +16,7 @@ final class MobileDictation {
     private var heartbeat: Task<Void, Never>?
     private var transcription: Task<Void, Never>?
     private var transcriptionID: UUID?
+    private var transcriptionURL: URL?
     private var startupTask: Task<Void, Never>?
     private var recoveryTimer: Task<Void, Never>?
     private var lastDelivery: (ticket: UUID, claim: UUID)?
@@ -144,6 +145,10 @@ final class MobileDictation {
         transcription?.cancel()
         transcription = nil
         transcriptionID = nil
+        if let transcriptionURL {
+            try? FileManager.default.removeItem(at: transcriptionURL)
+            self.transcriptionURL = nil
+        }
         endBackgroundTask()
     }
 
@@ -177,8 +182,10 @@ final class MobileDictation {
     }
 
     private func expireBackgroundTranscription(for job: UUID) {
-        endBackgroundTask(for: job)
-        guard !isActive, transcriptionID == job else { return }
+        guard !isActive, transcriptionID == job else {
+            endBackgroundTask(for: job)
+            return
+        }
         clearTranscription()
         message = "Transcription stopped in the background. Start a new session when ready."
     }
@@ -214,6 +221,7 @@ final class MobileDictation {
         guard let session, phase == .recording else { return }
         do {
             let url = try microphone.finish()
+            transcriptionURL = url
             transition(to: .processing, expiresIn: .seconds(120))
             let job = UUID()
             transcriptionID = job
@@ -224,6 +232,7 @@ final class MobileDictation {
                     if self.transcriptionID == job {
                         self.transcription = nil
                         self.transcriptionID = nil
+                        self.transcriptionURL = nil
                     }
                     self.endBackgroundTask(for: job)
                 }
