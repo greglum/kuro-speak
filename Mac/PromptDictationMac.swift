@@ -13,7 +13,7 @@ struct PromptDictationMac: App {
             if let shortcutError = dictation.shortcutError {
                 Text(shortcutError)
             } else {
-                Text("⌃⌥Space to start or stop")
+                Text("⌃⇧Space to start or stop")
             }
             if dictation.canStart {
                 Button("Record to Copy") { dictation.toggle(from: .menu) }
@@ -63,6 +63,11 @@ final class MacDictation {
     private var accessibilityRefresh: Task<Void, Never>?
     @ObservationIgnored private var pendingTimer: Task<Void, Never>?
     @ObservationIgnored private var pendingToken: UUID?
+    @ObservationIgnored private var trigger = Trigger.menu
+    @ObservationIgnored private var missingDestinationStatus: String?
+    @ObservationIgnored private var failureIndicator: Task<Void, Never>?
+    @ObservationIgnored private var failureToken: UUID?
+    private var showsFailure = false
     private var observers: [(NotificationCenter, any NSObjectProtocol)] = []
     private var prepared = false
 
@@ -83,9 +88,10 @@ final class MacDictation {
     }
     var symbol: String {
         switch phase {
-        case .idle: pendingText == nil ? "mic" : "doc.on.clipboard"
-        case .preparing, .processing: "ellipsis.bubble"
+        case .idle: pendingText == nil ? (showsFailure ? "mic.badge.xmark" : "mic") : "doc.on.clipboard"
+        case .preparing: "ellipsis.circle"
         case .recording: "mic.fill"
+        case .processing: "ellipsis.bubble"
         }
     }
 
@@ -118,12 +124,14 @@ final class MacDictation {
         limit?.cancel()
         processing?.cancel()
         pendingTimer?.cancel()
+        failureIndicator?.cancel()
         microphone.deactivate()
         if let processingURL { try? FileManager.default.removeItem(at: processingURL) }
         for (center, token) in observers { center.removeObserver(token) }
     }
 
     func requestAccessibility() {
+        clearFailure()
         // The Objective-C SDK imports this constant as a mutable global.
         let prompt = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         AXIsProcessTrustedWithOptions(prompt)
@@ -131,6 +139,7 @@ final class MacDictation {
     }
 
     func openMicrophoneSettings() {
+        clearFailure()
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
     }
 
@@ -158,7 +167,29 @@ final class MacDictation {
         if let newStatus { status = newStatus }
     }
 
+    private func clearFailure() {
+        failureIndicator?.cancel()
+        failureIndicator = nil
+        failureToken = nil
+        showsFailure = false
+    }
+
+    private func signalFailure(_ message: String, from trigger: Trigger) {
+        clearFailure()
+        status = message
+        if trigger == .shortcut { NSSound.beep() }
+        let token = UUID()
+        failureToken = token
+        showsFailure = true
+        failureIndicator = Task { [weak self] in
+            try? await Task.sleep(until: ContinuousClock.now.advanced(by: .seconds(10)), clock: .continuous)
+            guard !Task.isCancelled, let self, self.failureToken == token else { return }
+            self.clearFailure()
+        }
+    }
+
     private func retainPending(_ text: String, status newStatus: String) {
+        clearFailure()
         pendingTimer?.cancel()
         let token = UUID()
         pendingToken = token
@@ -175,6 +206,7 @@ final class MacDictation {
 
     func copy() {
         guard let text = pendingText else { return }
+        clearFailure()
         let clipboard = NSPasteboard.general
         clipboard.prepareForNewContents(with: .currentHostOnly)
         if clipboard.setString(text, forType: .string) {
@@ -185,11 +217,13 @@ final class MacDictation {
     }
 
     func discard() {
+        clearFailure()
         clearPending(status: "Ready")
     }
 
     func cancel() {
         let wasProcessing = isProcessing
+        clearFailure()
         resetSession()
         status = wasProcessing ? "Transcription canceled" : "Recording canceled"
     }
@@ -197,6 +231,7 @@ final class MacDictation {
     func cleanupForTermination() {
         accessibilityRefresh?.cancel()
         accessibilityRefresh = nil
+        clearFailure()
         clearPending()
         resetSession()
     }
@@ -212,13 +247,16 @@ final class MacDictation {
         if let processingURL { try? FileManager.default.removeItem(at: processingURL) }
         processingURL = nil
         destination = nil
+        missingDestinationStatus = nil
+        trigger = .menu
         phase = .idle
     }
 
     private func handleMicrophoneInterruption() {
         guard phase == .recording else { return }
+        let activeTrigger = trigger
         cancel()
-        status = DictationError.microphoneInterrupted.localizedDescription
+        signalFailure(DictationError.microphoneInterrupted.localizedDescription, from: activeTrigger)
     }
 
     func toggle(from trigger: Trigger) {
@@ -230,7 +268,21 @@ final class MacDictation {
                 status = "Copy or discard the previous transcript in the menu."
                 return
             }
-            destination = trigger == .shortcut ? InsertionTarget.current() : nil
+            clearFailure()
+            self.trigger = trigger
+            if trigger == .shortcut {
+                destination = InsertionTarget.current()
+                if destination == nil {
+                    missingDestinationStatus = accessibilityEnabled
+                        ? "Could not target the focused field. Transcript ready to copy."
+                        : "Enable insertion in other apps to auto-insert. Transcript ready to copy."
+                } else {
+                    missingDestinationStatus = nil
+                }
+            } else {
+                destination = nil
+                missingDestinationStatus = nil
+            }
             let attempt = UUID()
             phase = .preparing(attempt)
             status = "Preparing microphone and English model…"
@@ -268,9 +320,10 @@ final class MacDictation {
             }
         } catch {
             guard phase == .preparing(attempt) else { return }
+            let activeTrigger = trigger
             cancel()
             refreshPermissions()
-            status = error.localizedDescription
+            signalFailure(error.localizedDescription, from: activeTrigger)
         }
     }
 
@@ -287,8 +340,9 @@ final class MacDictation {
             processingURL = url
             processing = Task { await deliver(url, attempt: attempt) }
         } catch {
+            let activeTrigger = trigger
             cancel()
-            status = error.localizedDescription
+            signalFailure(error.localizedDescription, from: activeTrigger)
         }
     }
 
@@ -299,6 +353,8 @@ final class MacDictation {
                 processing = nil
                 processingURL = nil
                 destination = nil
+                missingDestinationStatus = nil
+                trigger = .menu
                 phase = .idle
             }
         }
@@ -314,13 +370,13 @@ final class MacDictation {
             case .clipboardOnly:
                 retainPending(text, status: "Destination changed. Transcript is on this Mac’s clipboard.")
             case .manualCopy:
-                retainPending(text, status: "Transcript ready to copy")
+                retainPending(text, status: missingDestinationStatus ?? "Transcript ready to copy")
             case .unconfirmed:
                 retainPending(text, status: "Check the destination before copying the transcript.")
             }
         } catch {
             guard phase == .processing(attempt), !Task.isCancelled else { return }
-            status = error.localizedDescription
+            signalFailure(error.localizedDescription, from: trigger)
         }
     }
 }
