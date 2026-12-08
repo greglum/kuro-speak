@@ -19,8 +19,6 @@ final class MacDictationSession {
     private var speechSession: StreamingSpeechSession?
     private var streamFinish: (@MainActor () async throws -> String)?
     private var streamCancel: (@MainActor () async -> Void)?
-    private var audioBridgeTask: Task<Void, Never>?
-    private var audioBridgeContinuation: AsyncStream<StreamingPCMChunk>.Continuation?
     private var prewarmTask: Task<Void, Never>?
     private var prewarmToken: UUID?
     private var rewritePrewarmTask: Task<Void, Never>?
@@ -44,8 +42,7 @@ final class MacDictationSession {
         let appName = target.flatMap { NSRunningApplication(processIdentifier: $0.pid)?.localizedName }
         let options = InsertionTarget.DeliveryOptions(
             restoreClipboard: settings.restoreClipboardAfterPaste,
-            restoreDelayMs: settings.clipboardRestoreDelayMs,
-            allowPasteboardReadPrompt: false
+            restoreDelayMs: settings.clipboardRestoreDelayMs
         )
         let outcome = target?.insert(text, options: options) ?? .manualCopy
         let info: (String, Bool, Bool, String) = switch outcome {
@@ -108,10 +105,10 @@ final class MacDictationSession {
         prewarmRewriterIfNeeded(enabled: settings.experimentalAICleanupEnabled)
         await waitForIdleSpeech()
         try Task.checkCancellation()
-        let rules = Self.polishRules(from: settings.dictionaryRules)
         try startStreaming(
             locale: locale, preferredDeviceUID: settings.preferredInputDeviceUID,
-            contextualStrings: TranscriptPolish.contextualVocabulary(from: rules), onVolatile: onVolatile, onFailure: onFailure
+            contextualStrings: TranscriptPolish.contextualVocabulary(from: settings.dictionaryRules),
+            onVolatile: onVolatile, onFailure: onFailure
         )
     }
 
@@ -120,39 +117,26 @@ final class MacDictationSession {
         onVolatile: (@MainActor (String) -> Void)?, onFailure: (@MainActor (Error) -> Void)?
     ) throws {
         let capture = try audioCapture.start(preferredDeviceUID: preferredDeviceUID)
-        let (chunks, continuation) = AsyncStream.makeStream(of: StreamingPCMChunk.self, bufferingPolicy: .bufferingNewest(128))
-        audioBridgeContinuation = continuation
-        audioBridgeTask = Task {
-            defer { continuation.finish() }
-            for await item in capture.buffers {
-                if Task.isCancelled { break }
-                continuation.yield(StreamingPCMChunk(buffer: item.buffer))
-            }
-        }
         let session = StreamingSpeechSession()
         speechSession = session
         let handles = session.run(
             config: StreamingConfig(locale: locale, contextualStrings: contextualStrings),
-            inputFormat: capture.format, chunks: chunks, onVolatile: onVolatile, onFailure: onFailure
+            inputFormat: capture.format, chunks: capture.buffers, onVolatile: onVolatile, onFailure: onFailure
         )
         streamFinish = handles.finish
         streamCancel = handles.cancel
     }
 
     func stopCaptureAndTakeFinish() -> (@MainActor () async throws -> String)? {
-        _ = audioCapture.stop()
+        audioCapture.stop()
         let finish = streamFinish
         streamFinish = nil
         return finish
     }
 
     func finishDeliveredSession() {
-        audioBridgeTask?.cancel()
-        audioBridgeTask = nil
         rewritePrewarmTask?.cancel()
         rewritePrewarmTask = nil
-        audioBridgeContinuation?.finish()
-        audioBridgeContinuation = nil
         streamFinish = nil
         streamCancel = nil
         speechSession = nil
@@ -165,7 +149,7 @@ final class MacDictationSession {
         let raw = try await finish()
         try Task.checkCancellation()
         let text = await polishAndRewrite(
-            raw, rules: Self.polishRules(from: settings.dictionaryRules), removeFillers: settings.removeFillers,
+            raw, rules: settings.dictionaryRules, removeFillers: settings.removeFillers,
             capitalizeSentences: settings.capitalizeSentences, aiCleanupEnabled: settings.experimentalAICleanupEnabled
         )
         try Task.checkCancellation()
@@ -187,13 +171,9 @@ final class MacDictationSession {
     }
 
     func cancelActive(trackCleanup: Bool = true, awaitedPrewarm: Task<Void, Never>? = nil) {
-        audioBridgeTask?.cancel()
-        audioBridgeTask = nil
         rewritePrewarmTask?.cancel()
         rewritePrewarmTask = nil
-        audioBridgeContinuation?.finish()
-        audioBridgeContinuation = nil
-        audioCapture.cancel()
+        audioCapture.stop()
         streamFinish = nil
         let pendingPrewarm = awaitedPrewarm ?? prewarmTask
         pendingPrewarm?.cancel()
@@ -201,6 +181,7 @@ final class MacDictationSession {
             streamCancel = nil
             let session = speechSession
             speechSession = nil
+            session?.requestCancel()
             let prev = previousSpeechCleanup
             if trackCleanup {
                 let token = UUID()
@@ -238,12 +219,6 @@ final class MacDictationSession {
         prewarmTask = nil
         prewarmToken = nil
         pendingPrewarm?.cancel()
-        rewritePrewarmTask?.cancel()
-        rewritePrewarmTask = nil
         cancelActive(trackCleanup: false, awaitedPrewarm: pendingPrewarm)
-    }
-
-    private static func polishRules(from rules: [DictionaryRule]) -> [TranscriptPolish.Rule] {
-        rules.map { .init(id: $0.id, trigger: $0.trigger, replacement: $0.replacement, caseSensitive: $0.caseSensitive, isSnippet: $0.isSnippet, enabled: $0.enabled) }
     }
 }

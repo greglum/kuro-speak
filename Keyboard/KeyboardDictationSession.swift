@@ -43,18 +43,7 @@ extension DictationKeyboard {
             }
         }
         if let requested, requested.ticket == status.ticket, ContinuousClock.now < requested.until {
-            switch requested.action {
-            case .start:
-                show("Starting recording…", button: "Starting", enabled: false, announce: false)
-            case .stop:
-                show("Finishing recording…", button: "Stopping", enabled: false, announce: false)
-            case .cancelRecording:
-                show("Canceling recording…", button: "Canceling", enabled: false, announce: false)
-            case .insert:
-                show("Inserting transcript…", button: "Inserting", enabled: false, announce: false)
-            case .completeInsertion:
-                show("Transcript inserted", button: "Done", enabled: false, announce: false)
-            }
+            show(requested.status, button: requested.button, enabled: false, announce: false)
             return
         }
         requested = nil
@@ -99,24 +88,27 @@ extension DictationKeyboard {
             return
         }
         let effectiveControl = (sendError?.ticket == status.ticket && control == .dictate) ? sendError!.control : control
-        let action: KeyboardSession.Command.Action
+        let pending: (action: KeyboardSession.Command.Action, status: String, button: String)
         var insertion: InsertionRequest?
         switch (effectiveControl, status.phase) {
-        case (.cancel, .recording): action = .cancelRecording
-        case (.dictate, .ready), (.dictate, .failed): action = .start
-        case (.dictate, .recording): action = .stop
+        case (.cancel, .recording):
+            pending = (.cancelRecording, "Canceling recording…", "Canceling")
+        case (.dictate, .ready), (.dictate, .failed):
+            pending = (.start, "Starting recording…", "Starting")
+        case (.dictate, .recording):
+            pending = (.stop, "Finishing recording…", "Stopping")
         case (.dictate, .result):
             guard isVisible, view.window != nil else { return }
             let request = InsertionRequest(document: textDocumentProxy.documentIdentifier, resultTicket: status.ticket)
             insertion = request
-            action = .insert(request.claim)
+            pending = (.insert(request.claim), "Inserting transcript…", "Inserting")
         default: return
         }
         do {
-            try transport.send(.init(ticket: status.ticket, action: action))
+            try transport.send(.init(ticket: status.ticket, action: pending.action))
             sendError = nil
             pendingInsertion = insertion
-            requested = (status.ticket, action, ContinuousClock.now.advanced(by: .seconds(2)))
+            requested = (status.ticket, pending.status, pending.button, ContinuousClock.now.advanced(by: .seconds(2)))
             refresh()
         } catch {
             sendError = (status.ticket, effectiveControl, ContinuousClock.now.advanced(by: .seconds(2)))

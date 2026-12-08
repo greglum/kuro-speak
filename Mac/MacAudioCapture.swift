@@ -3,6 +3,7 @@ import AudioToolbox
 import CoreAudio
 import Foundation
 
+// Producers transfer each buffer without mutating or reusing its storage afterward.
 struct CapturedAudioBuffer: @unchecked Sendable {
     let buffer: AVAudioPCMBuffer
 }
@@ -12,27 +13,19 @@ final class MacAudioCapture {
     struct CaptureSession {
         let format: AVAudioFormat
         let buffers: AsyncStream<CapturedAudioBuffer>
-        let usedPreferredDevice: Bool
-    }
-
-    struct CaptureStopResult: Sendable, Equatable {
-        let hadOverflow: Bool
-        let wasActive: Bool
-        let totalFrames: Int64
     }
 
     private var engine: AVAudioEngine?
     private var engineID: UUID?
-    private var format: AVAudioFormat?
     private var configurationObserver: (any NSObjectProtocol)?
     private var sink: PCMStreamSink?
 
     var onInterruption: (@MainActor () -> Void)?
     var currentLevel: Float { sink?.latestLevel ?? 0 }
-    var isActive: Bool { format != nil && engine?.isRunning == true }
+    var isActive: Bool { engine?.isRunning == true }
 
     isolated deinit {
-        cancel()
+        stop()
     }
 
     // Audio callbacks run off the main actor; keeping this nonisolated avoids a Swift 6 trap.
@@ -43,30 +36,23 @@ final class MacAudioCapture {
     }
 
     func start(preferredDeviceUID: String? = nil) throws -> CaptureSession {
-        cancel()
+        stop()
 
         let engine = AVAudioEngine()
         let id = UUID()
         let input = engine.inputNode
 
-        var usedPreferredDevice = true
-        if let preferredDeviceUID {
-            if var deviceID = AudioInputDevices.audioDeviceID(forUID: preferredDeviceUID),
-               let audioUnit = input.audioUnit {
-                let status = AudioUnitSetProperty(
-                    audioUnit,
-                    kAudioOutputUnitProperty_CurrentDevice,
-                    kAudioUnitScope_Global,
-                    0,
-                    &deviceID,
-                    UInt32(MemoryLayout<AudioDeviceID>.size)
-                )
-                if status != noErr {
-                    usedPreferredDevice = false
-                }
-            } else {
-                usedPreferredDevice = false
-            }
+        if let preferredDeviceUID,
+           var deviceID = AudioInputDevices.audioDeviceID(forUID: preferredDeviceUID),
+           let audioUnit = input.audioUnit {
+            _ = AudioUnitSetProperty(
+                audioUnit,
+                kAudioOutputUnitProperty_CurrentDevice,
+                kAudioUnitScope_Global,
+                0,
+                &deviceID,
+                UInt32(MemoryLayout<AudioDeviceID>.size)
+            )
         }
 
         let inputFormat = input.outputFormat(forBus: 0)
@@ -74,9 +60,10 @@ final class MacAudioCapture {
             throw DictationError.microphoneUnavailable
         }
 
+        // The 180 s recording cap in MacDictation bounds buffered audio during analyzer preparation.
         let (stream, continuation) = AsyncStream.makeStream(
             of: CapturedAudioBuffer.self,
-            bufferingPolicy: .bufferingNewest(128)
+            bufferingPolicy: .unbounded
         )
         let sessionSink = PCMStreamSink(continuation: continuation)
 
@@ -95,35 +82,25 @@ final class MacAudioCapture {
             try engine.start()
             self.engine = engine
             self.engineID = id
-            self.format = inputFormat
             self.sink = sessionSink
-            return CaptureSession(format: inputFormat, buffers: stream, usedPreferredDevice: usedPreferredDevice)
+            return CaptureSession(format: inputFormat, buffers: stream)
         } catch {
             removeConfigurationObserver()
             input.removeTap(onBus: 0)
             engine.stop()
-            _ = sessionSink.finish()
-            self.sink = nil
+            sessionSink.finish()
             throw error
         }
     }
 
-    func stop() -> CaptureStopResult {
-        let wasActive = isActive
+    func stop() {
         tearDownEngine()
-        let stats = sink?.finish() ?? (hadOverflow: false, totalFrames: 0)
-        sink = nil
-        return CaptureStopResult(hadOverflow: stats.hadOverflow, wasActive: wasActive, totalFrames: stats.totalFrames)
-    }
-
-    func cancel() {
-        tearDownEngine()
-        _ = sink?.finish()
+        sink?.finish()
         sink = nil
     }
 
     private func handleConfigurationChange(for id: UUID) {
-        guard engineID == id, format != nil, engine?.isRunning != true else { return }
+        guard let engine, engineID == id, !engine.isRunning else { return }
         onInterruption?()
     }
 
@@ -131,12 +108,9 @@ final class MacAudioCapture {
         removeConfigurationObserver()
         engineID = nil
         guard let engine else { return }
-        if format != nil {
-            engine.inputNode.removeTap(onBus: 0)
-        }
+        engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         self.engine = nil
-        self.format = nil
     }
 
     private func removeConfigurationObserver() {
@@ -146,12 +120,10 @@ final class MacAudioCapture {
     }
 }
 
-// The lock owns stream continuation, drop/frame counters, and RMS level across audio threads.
+// The lock owns stream continuation and RMS level across audio threads.
 private final class PCMStreamSink: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: AsyncStream<CapturedAudioBuffer>.Continuation?
-    private var hadOverflow = false
-    private var totalFrames: Int64 = 0
     private var _latestLevel: Float = 0
 
     var latestLevel: Float { lock.withLock { _latestLevel } }
@@ -160,15 +132,11 @@ private final class PCMStreamSink: @unchecked Sendable {
         self.continuation = continuation
     }
 
-    func finish() -> (hadOverflow: Bool, totalFrames: Int64) {
+    func finish() {
         lock.withLock {
             continuation?.finish()
             continuation = nil
             _latestLevel = 0
-            let result = (hadOverflow: hadOverflow, totalFrames: totalFrames)
-            hadOverflow = false
-            totalFrames = 0
-            return result
         }
     }
 
@@ -182,17 +150,7 @@ private final class PCMStreamSink: @unchecked Sendable {
         lock.withLock {
             guard let continuation else { return }
             _latestLevel = level
-            switch continuation.yield(CapturedAudioBuffer(buffer: copy)) {
-            case .enqueued:
-                totalFrames += Int64(frameCount)
-            case .dropped(let old):
-                hadOverflow = true
-                totalFrames += Int64(frameCount) - Int64(old.buffer.frameLength)
-            case .terminated:
-                break
-            @unknown default:
-                break
-            }
+            continuation.yield(CapturedAudioBuffer(buffer: copy))
         }
     }
 

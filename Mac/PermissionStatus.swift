@@ -19,11 +19,17 @@ enum ClipboardRestorePermissionState: Sendable, Equatable {
     private(set) var clipboardRestore = PermissionMonitor.readClipboardRestore()
     private(set) var secureInputActive = IsSecureEventInputEnabled()
 
+    @ObservationIgnored private var monitoringCount = 0
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    var isMonitoring: Bool { refreshTask != nil }
 
     func startMonitoring() {
-        guard refreshTask == nil else { return }
+        monitoringCount += 1
+        if refreshTask != nil {
+            refresh()
+            return
+        }
         for (center, name) in [
             (NotificationCenter.default, NSApplication.didBecomeActiveNotification),
             (NSWorkspace.shared.notificationCenter, NSWorkspace.didActivateApplicationNotification)
@@ -45,13 +51,21 @@ enum ClipboardRestorePermissionState: Sendable, Equatable {
     }
 
     func stopMonitoring() {
+        guard monitoringCount > 0 else { return }
+        monitoringCount -= 1
+        guard monitoringCount == 0 else { return }
+        stopAllMonitoring()
+    }
+
+    func stopAllMonitoring() {
+        monitoringCount = 0
         refreshTask?.cancel()
         refreshTask = nil
         for (center, token) in observers { center.removeObserver(token) }
         observers.removeAll()
     }
 
-    isolated deinit { stopMonitoring() }
+    isolated deinit { stopAllMonitoring() }
 
     func refresh() {
         microphone = Self.readMicrophone()

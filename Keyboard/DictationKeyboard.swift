@@ -22,7 +22,7 @@ final class DictationKeyboard: UIInputViewController {
     private var poller: Task<Void, Never>?
     var displayedTicket: UUID?
     var pressedTickets: [Control: UUID] = [:]
-    var requested: (ticket: UUID, action: KeyboardSession.Command.Action, until: ContinuousClock.Instant)?
+    var requested: (ticket: UUID, status: String, button: String, until: ContinuousClock.Instant)?
     var pendingInsertion: InsertionRequest?
     var isVisible = false
     private var globeControl: (button: UIButton, width: NSLayoutConstraint)?

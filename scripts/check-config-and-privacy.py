@@ -17,56 +17,175 @@ def fail(path, line, message):
     sys.exit(f"{path}:{line}: {message}")
 
 
-swift_token = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|`?\w+`?|[^\s]')
+REGEX_PREFIX_TOKENS = {
+    "=", "(", "[", "{", ",", ":", ";", "?", "!", "&", "|", "+", "-", "*", "%",
+    "<", ">", "~", "^", "return", "case", "try", "await", "throw", "in",
+    "where", "if", "guard", "while",
+}
 
 
-def strip_swift_comments(source):
-    out = []
-    i, n, depth = 0, len(source), 0
+def _consume_bare_regex(source, start):
+    n = len(source)
+    j = start + 1
+    if j >= n or source[j] in ("/", "*", " ", "\t", "\n", "\r"):
+        return None
+    in_class = False
+    while j < n:
+        ch = source[j]
+        if ch in ("\n", "\r"):
+            return None
+        if ch == "\\":
+            if j + 1 >= n or source[j + 1] in ("\n", "\r"):
+                return None
+            j += 2
+            continue
+        if ch == "[":
+            in_class = True
+        elif ch == "]" and in_class:
+            in_class = False
+        elif ch == "/" and not in_class:
+            return j + 1
+        j += 1
+    return None
+
+
+def _scan_string(source, start, hashes, offsets, tokens):
+    n = len(source)
+    quote_start = start + hashes
+    is_multiline = source[quote_start:quote_start + 3] == '"""'
+    delim_len = 3 if is_multiline else 1
+    close = ('"""' if is_multiline else '"') + ("#" * hashes)
+    esc_prefix = "\\" + ("#" * hashes)
+    interp = esc_prefix + "("
+    j = quote_start + delim_len
+    seg_start = start
+    has_interp = False
+    while j < n:
+        if source.startswith(interp, j):
+            has_interp = True
+            if j > seg_start:
+                offsets.append(seg_start)
+                tokens.append(source[seg_start:j])
+            j = _scan_swift_into(source, j + len(interp), offsets, tokens, stop_on_rparen=True)
+            seg_start = j
+            continue
+        if source.startswith(esc_prefix, j):
+            j = min(n, j + len(esc_prefix) + 1)
+            continue
+        if source.startswith(close, j):
+            end = j + len(close)
+            if not has_interp:
+                offsets.append(start)
+                tokens.append(source[start:end])
+            elif end > seg_start:
+                offsets.append(seg_start)
+                tokens.append(source[seg_start:end])
+            return end
+        if not is_multiline and source[j] in ("\n", "\r"):
+            end = j + 1
+            offsets.append(seg_start)
+            tokens.append(source[seg_start:end])
+            return end
+        j += 1
+    offsets.append(seg_start)
+    tokens.append(source[seg_start:n])
+    return n
+
+
+def _consume_extended_regex(source, start, hashes):
+    n = len(source)
+    close = "/" + ("#" * hashes)
+    j = start + hashes + 1
+    while j < n:
+        if source[j] == "\\":
+            j += 2
+        elif source[j:j + len(close)] == close:
+            return j + len(close)
+        else:
+            j += 1
+    return n
+
+
+def _scan_swift_into(source, start, offsets, tokens, stop_on_rparen=False):
+    i, n, depth, paren_depth = start, len(source), 0, 0
     while i < n:
         if depth > 0:
             if source[i:i + 2] == "/*":
                 depth += 1
-                out.append("  ")
                 i += 2
             elif source[i:i + 2] == "*/":
                 depth -= 1
-                out.append("  ")
                 i += 2
             else:
-                out.append("\n" if source[i] == "\n" else " ")
                 i += 1
             continue
-        if source[i:i + 3] == '"""':
-            end = source.find('"""', i + 3)
-            end = n if end == -1 else end + 3
-            out.append(source[i:end])
-            i = end
-        elif source[i] == '"':
-            j = i + 1
-            while j < n:
-                if source[j] == "\\":
-                    j += 2
-                elif source[j] == '"':
-                    j += 1
-                    break
-                else:
-                    j += 1
-            out.append(source[i:j])
-            i = j
-        elif source[i:i + 2] == "//":
+        if source[i:i + 2] == "//":
             j = source.find("\n", i + 2)
-            j = n if j == -1 else j
-            out.append(" " * (j - i))
-            i = j
-        elif source[i:i + 2] == "/*":
+            i = n if j == -1 else j + 1
+            continue
+        if source[i:i + 2] == "/*":
             depth = 1
-            out.append("  ")
             i += 2
-        else:
-            out.append(source[i])
+            continue
+        hashes = 0
+        while i + hashes < n and source[i + hashes] == "#":
+            hashes += 1
+        if hashes > 0 and i + hashes < n:
+            nxt = source[i + hashes]
+            if nxt == '"':
+                i = _scan_string(source, i, hashes, offsets, tokens)
+                continue
+            if nxt == "/":
+                end = _consume_extended_regex(source, i, hashes)
+                offsets.append(i)
+                tokens.append(source[i:end])
+                i = end
+                continue
+        if source[i] == '"':
+            i = _scan_string(source, i, 0, offsets, tokens)
+            continue
+        if source[i] == "/" and (not tokens or tokens[-1] in REGEX_PREFIX_TOKENS):
+            end = _consume_bare_regex(source, i)
+            if end is not None:
+                offsets.append(i)
+                tokens.append(source[i:end])
+                i = end
+                continue
+        if source[i].isspace():
             i += 1
-    return "".join(out)
+            continue
+        if source[i] == "`":
+            m = re.match(r'`?\w+`?', source[i:])
+            end = i + (m.end() if m else 1)
+            offsets.append(i)
+            tokens.append(source[i:end].strip("`"))
+            i = end
+            continue
+        if source[i].isalnum() or source[i] == "_":
+            j = i + 1
+            while j < n and (source[j].isalnum() or source[j] == "_"):
+                j += 1
+            offsets.append(i)
+            tokens.append(source[i:j])
+            i = j
+            continue
+        if stop_on_rparen:
+            if source[i] == "(":
+                paren_depth += 1
+            elif source[i] == ")":
+                if paren_depth == 0:
+                    return i + 1
+                paren_depth -= 1
+        offsets.append(i)
+        tokens.append(source[i])
+        i += 1
+    return n
+
+
+def scan_swift(source):
+    offsets, tokens = [], []
+    _scan_swift_into(source, 0, offsets, tokens)
+    return offsets, tokens
 
 
 def swift_tokens(path):
@@ -74,9 +193,12 @@ def swift_tokens(path):
         source = path.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as error:
         fail(path, 1, str(error))
-    cleaned = strip_swift_comments(source)
-    matches = list(swift_token.finditer(cleaned))
-    return source, matches, [m[0].strip("`") for m in matches]
+    offsets, tokens = scan_swift(source)
+    return source, offsets, tokens
+
+
+def line_at(source, offsets, idx):
+    return source.count("\n", 0, offsets[idx]) + 1
 
 
 def call_args(tokens, open_idx):
@@ -99,7 +221,7 @@ def contains_subseq(seq, sub):
 
 
 session_path = Path("Shared/KeyboardSession.swift")
-source, matches, tokens = swift_tokens(session_path)
+source, offsets, tokens = swift_tokens(session_path)
 group_arguments = [
     i for i, token in enumerate(tokens)
     if token == "forSecurityApplicationGroupIdentifier" and tokens[i + 1:i + 2] == [":"]
@@ -108,7 +230,7 @@ if not group_arguments:
     fail(session_path, 1, "missing forSecurityApplicationGroupIdentifier App Group")
 group = None
 for i in group_arguments:
-    line = source.count("\n", 0, matches[i].start()) + 1
+    line = line_at(source, offsets, i)
     literal = re.fullmatch(r'"([^"\\\n]+)"', "".join(tokens[i + 2:i + 3]))
     if not literal or not literal[1].strip() or tokens[i + 3:i + 4] != [")"]:
         fail(session_path, line, "expected a non-empty App Group string literal")
@@ -118,27 +240,6 @@ for i in group_arguments:
 
 check_project_config.check(group, fail)
 
-prepare = ["prepareForNewContents", "(", "with", ":", ".", "currentHostOnly", ")"]
-writes = {"setString", "setData", "writeObjects"}
-for rel_dir in ("Mac", "Shared"):
-    for path in sorted(Path(rel_dir).rglob("*.swift")):
-        source, matches, tokens = swift_tokens(path)
-        if "NSPasteboard" not in tokens:
-            continue
-        prepared = False
-        for i, token in enumerate(tokens[:-1]):
-            if token in ("func", "init", "deinit") and (i == 0 or tokens[i - 1] != "."):
-                prepared = False
-            if tokens[i:i + len(prepare)] == prepare:
-                prepared = True
-            if tokens[i + 1] != "(":
-                continue
-            if token == "clearContents":
-                line = source.count("\n", 0, matches[i].start()) + 1
-                fail(path, line, "NSPasteboard must use prepareForNewContents(with: .currentHostOnly) instead of clearContents()")
-            if token in writes and not prepared:
-                line = source.count("\n", 0, matches[i].start()) + 1
-                fail(path, line, f"NSPasteboard {token} requires prepareForNewContents(with: .currentHostOnly)")
 
 def split_top_level(tokens, sep=","):
     parts, cur, depth = [], [], 0
@@ -169,14 +270,30 @@ def has_literal_local_only_true(call_tokens):
     return False
 
 
+def is_ident(tok):
+    return bool(tok) and (tok[0].isalpha() or tok[0] == "_")
+
+
 def pasteboard_receivers(tokens, type_name):
     names = {type_name}
-    for i in range(len(tokens) - 3):
-        if tokens[i] in ("let", "var"):
-            if tokens[i + 2] == ":" and tokens[i + 3] == type_name:
-                names.add(tokens[i + 1])
-            elif tokens[i + 2] == "=" and type_name in tokens[i + 3:i + 8]:
-                names.add(tokens[i + 1])
+    for i in range(len(tokens) - 2):
+        if is_ident(tokens[i]) and tokens[i + 1] == ":" and tokens[i + 2] == type_name:
+            names.add(tokens[i])
+    changed = True
+    while changed:
+        changed = False
+        for i in range(len(tokens) - 3):
+            if tokens[i] in ("let", "var") and is_ident(tokens[i + 1]) and tokens[i + 2] == "=":
+                rhs0 = tokens[i + 3]
+                rhs1 = tokens[i + 4] if i + 4 < len(tokens) else None
+                rhs2 = tokens[i + 5] if i + 5 < len(tokens) else None
+                is_alias = (
+                    (rhs0 == type_name and rhs1 in ("(", "."))
+                    or (rhs0 in names and (rhs1 not in (".",) or rhs2 == "general"))
+                )
+                if is_alias and tokens[i + 1] not in names:
+                    names.add(tokens[i + 1])
+                    changed = True
     return names
 
 
@@ -191,6 +308,8 @@ def receiver_key(tokens, dot_idx, receivers):
     return None
 
 
+prepare = ["prepareForNewContents", "(", "with", ":", ".", "currentHostOnly", ")"]
+mac_writes = {"setString", "setData", "setPropertyList", "writeObjects", "declareTypes"}
 transient_type_args = {
     (".", "init", "(", '"org.nspasteboard.TransientType"', ")"),
     (".", "init", "(", "rawValue", ":", '"org.nspasteboard.TransientType"', ")"),
@@ -198,50 +317,63 @@ transient_type_args = {
     ("NSPasteboard", ".", "PasteboardType", "(", "rawValue", ":", '"org.nspasteboard.TransientType"', ")"),
 }
 
-insertion_path = Path("Mac/InsertionTarget.swift")
-_, _, ins_tokens = swift_tokens(insertion_path)
-mac_receivers = pasteboard_receivers(ins_tokens, "NSPasteboard")
-prepared_scopes = [set()]
-shadowed_scopes = [set()]
 wrote_transient = False
-for i, token in enumerate(ins_tokens):
-    if token in ("func", "init", "deinit") and (i == 0 or ins_tokens[i - 1] != "."):
+insertion_path = Path("Mac/InsertionTarget.swift")
+for rel_dir in ("Mac", "Shared"):
+    for path in sorted(Path(rel_dir).rglob("*.swift")):
+        if not path.is_file():
+            continue
+        source, offsets, tokens = swift_tokens(path)
+        if "NSPasteboard" not in tokens and "clearContents" not in tokens:
+            continue
+        mac_receivers = pasteboard_receivers(tokens, "NSPasteboard")
         prepared_scopes = [set()]
         shadowed_scopes = [set()]
-    elif token == "{":
-        prepared_scopes.append(set())
-        shadowed_scopes.append(set())
-    elif token == "}":
-        if len(prepared_scopes) > 1:
-            prepared_scopes.pop()
-            shadowed_scopes.pop()
-    elif token in ("let", "var") and i + 1 < len(ins_tokens):
-        shadowed_scopes[-1].add(ins_tokens[i + 1])
-        prepared_scopes[-1].discard(ins_tokens[i + 1])
-    elif i + 1 < len(ins_tokens) and ins_tokens[i:i + len(prepare)] == prepare and i > 0 and ins_tokens[i - 1] == ".":
-        recv = receiver_key(ins_tokens, i - 1, mac_receivers)
-        if recv:
-            prepared_scopes[-1].add(recv)
-    elif i + 1 < len(ins_tokens) and token == "setData" and i > 0 and ins_tokens[i - 1] == "." and ins_tokens[i + 1] == "(":
-        recv = receiver_key(ins_tokens, i - 1, mac_receivers)
-        is_prepared = False
-        if recv:
-            for p_scope, s_scope in zip(reversed(prepared_scopes), reversed(shadowed_scopes)):
-                if recv in p_scope:
-                    is_prepared = True
-                    break
-                if recv in s_scope:
-                    break
-        if is_prepared:
-            for arg in split_top_level(call_args(ins_tokens, i + 1)):
-                if arg[:2] == ["forType", ":"] and tuple(arg[2:]) in transient_type_args:
-                    wrote_transient = True
+        for i, token in enumerate(tokens):
+            if token in ("func", "init", "deinit") and (i == 0 or tokens[i - 1] != "."):
+                prepared_scopes = [set()]
+                shadowed_scopes = [set()]
+            elif token == "{":
+                prepared_scopes.append(set())
+                shadowed_scopes.append(set())
+            elif token == "}":
+                if len(prepared_scopes) > 1:
+                    prepared_scopes.pop()
+                    shadowed_scopes.pop()
+            elif token in ("let", "var") and i + 1 < len(tokens):
+                shadowed_scopes[-1].add(tokens[i + 1])
+                prepared_scopes[-1].discard(tokens[i + 1])
+            elif i + 1 < len(tokens) and tokens[i:i + len(prepare)] == prepare and i > 0 and tokens[i - 1] == ".":
+                recv = receiver_key(tokens, i - 1, mac_receivers)
+                if recv:
+                    prepared_scopes[-1].add(recv)
+            elif i + 1 < len(tokens) and tokens[i + 1] == "(":
+                recv = receiver_key(tokens, i - 1, mac_receivers) if i > 0 and tokens[i - 1] == "." else None
+                if token == "clearContents" and (recv or i == 0 or tokens[i - 1] != "."):
+                    fail(path, line_at(source, offsets, i), "NSPasteboard must use prepareForNewContents(with: .currentHostOnly) instead of clearContents()")
+                if token in mac_writes and recv:
+                    is_prepared = False
+                    for p_scope, s_scope in zip(reversed(prepared_scopes), reversed(shadowed_scopes)):
+                        if recv in p_scope:
+                            is_prepared = True
+                            break
+                        if recv in s_scope:
+                            break
+                    if not is_prepared:
+                        fail(path, line_at(source, offsets, i), f"NSPasteboard {token} requires prepareForNewContents(with: .currentHostOnly)")
+                    if path == insertion_path and token == "setData":
+                        for arg in split_top_level(call_args(tokens, i + 1)):
+                            if arg[:2] == ["forType", ":"] and tuple(arg[2:]) in transient_type_args:
+                                wrote_transient = True
+
 if not wrote_transient:
     fail(insertion_path, 1, 'automatic Mac pasteboard writes must call setData(..., forType: .init("org.nspasteboard.TransientType")) on the prepared pasteboard')
 
 for rel_dir in ("iOS", "Keyboard", "Shared"):
     for path in sorted(Path(rel_dir).rglob("*.swift")):
-        source, matches, tokens = swift_tokens(path)
+        if not path.is_file():
+            continue
+        source, offsets, tokens = swift_tokens(path)
         if "UIPasteboard" not in tokens:
             continue
         ios_receivers = pasteboard_receivers(tokens, "UIPasteboard")
@@ -249,28 +381,29 @@ for rel_dir in ("iOS", "Keyboard", "Shared"):
             if i == 0 or tokens[i - 1] != "." or receiver_key(tokens, i - 1, ios_receivers) is None:
                 continue
             if tokens[i + 1:i + 3] == ["+", "="] or (tokens[i + 1] == "=" and tokens[i + 2:i + 3] != ["="]):
-                line = source.count("\n", 0, matches[i].start()) + 1
-                fail(path, line, f"UIPasteboard.{token} assignment syncs via Universal Clipboard; use setItems(..., options: [.localOnly: true])")
+                fail(path, line_at(source, offsets, i), f"UIPasteboard.{token} assignment syncs via Universal Clipboard; use setItems(..., options: [.localOnly: true])")
             elif tokens[i + 1] == "(":
                 if token == "setItems":
                     if not has_literal_local_only_true(call_args(tokens, i + 1)):
-                        line = source.count("\n", 0, matches[i].start()) + 1
-                        fail(path, line, "UIPasteboard.setItems must explicitly pass options: [.localOnly: true]")
+                        fail(path, line_at(source, offsets, i), "UIPasteboard.setItems must explicitly pass options: [.localOnly: true]")
                 else:
-                    line = source.count("\n", 0, matches[i].start()) + 1
-                    fail(path, line, f"UIPasteboard.{token}(...) is disallowed; use setItems(..., options: [.localOnly: true])")
+                    fail(path, line_at(source, offsets, i), f"UIPasteboard.{token}(...) is disallowed; use setItems(..., options: [.localOnly: true])")
 
 forbidden_net = {"URLSession", "NWConnection", "CFNetwork", "Alamofire", "PrivateCloudComputeLanguageModel"}
 for rel_dir in ("Shared", "Mac", "iOS", "Keyboard"):
     for path in sorted(Path(rel_dir).rglob("*.swift")):
-        source, matches, tokens = swift_tokens(path)
+        if not path.is_file():
+            continue
+        source, offsets, tokens = swift_tokens(path)
         for i, token in enumerate(tokens):
             if token in forbidden_net:
-                line = source.count("\n", 0, matches[i].start()) + 1
-                fail(path, line, f"offline-only app target must not use network API `{token}`")
+                fail(path, line_at(source, offsets, i), f"offline-only app target must not use network API `{token}`")
         line_count = len(source.splitlines())
         if line_count > 450:
             fail(path, line_count, f"Swift source file has {line_count} lines (limit 450); split by independent behavior")
+        byte_size = path.stat().st_size
+        if byte_size > 20000:
+            fail(path, 1, f"Swift source file is {byte_size} bytes (limit 20000); split by independent behavior")
 
 kb_path = Path("Keyboard/DictationKeyboard.swift")
 _, _, kb_tokens = swift_tokens(kb_path)
@@ -286,18 +419,20 @@ if not has_horizontal_249:
 if not contains_subseq(kb_tokens, ["UILayoutPriority", "(", "999", ")"]):
     fail(kb_path, 1, "DictationKeyboard must keep UILayoutPriority(999) for bottom-row Auto Layout")
 
-git_md = subprocess.run(["git", "ls-files", "-z", "--", "*.md"], capture_output=True)
+git_md = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.md"], capture_output=True)
 if git_md.returncode == 0:
-    md_files = sorted(Path(p) for p in git_md.stdout.decode("utf-8").split("\0") if p)
+    md_files = sorted({Path(p) for p in git_md.stdout.decode("utf-8").split("\0") if p})
 else:
     ignored_top = {".git", "DerivedData", "PromptDictation.xcodeproj", "Configuration", "build"}
     md_files = sorted(p for p in Path(".").rglob("*.md") if p.parts[0] not in ignored_top)
 allowed_md = {"README.md": 6144, "DESIGN.md": 6144, "HANDOFF.md": 6144}
 for path in md_files:
+    if not path.is_file():
+        continue
     limit = allowed_md.get(path.as_posix())
     if limit is None:
         fail(path, 1, "markdown file is not on the repository allow-list")
-    if path.is_file() and (size := path.stat().st_size) > limit:
+    if (size := path.stat().st_size) > limit:
         fail(path, 1, f"markdown file is {size} bytes (limit {limit})")
 
 print("Config and privacy checks passed")

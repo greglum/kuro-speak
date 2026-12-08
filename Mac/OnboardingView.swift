@@ -2,6 +2,8 @@ import SwiftUI
 
 @MainActor
 struct OnboardingView: View {
+    static let windowSize = NSSize(width: 560, height: 500)
+
     @Bindable var settings: MacSettings
     let permissions: PermissionMonitor
     let onComplete: @MainActor () -> Void
@@ -70,7 +72,7 @@ struct OnboardingView: View {
             }
         }
         .padding(24)
-        .frame(width: 560, height: 500)
+        .frame(width: Self.windowSize.width, height: Self.windowSize.height)
         .onAppear { permissions.startMonitoring() }
         .onDisappear {
             permissions.stopMonitoring()

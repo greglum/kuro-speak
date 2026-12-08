@@ -3,36 +3,17 @@ import Foundation
 import Observation
 import ServiceManagement
 
-struct DictionaryRule: Sendable, Codable, Equatable, Identifiable {
-    var id: UUID
-    var trigger: String
-    var replacement: String
-    var caseSensitive: Bool
-    var isSnippet: Bool
-    var enabled: Bool
-
-    init(
-        id: UUID = UUID(), trigger: String, replacement: String,
-        caseSensitive: Bool = false, isSnippet: Bool = false, enabled: Bool = true
-    ) {
-        self.id = id
-        self.trigger = trigger
-        self.replacement = replacement
-        self.caseSensitive = caseSensitive
-        self.isSnippet = isSnippet
-        self.enabled = enabled
-    }
-}
-
 /// User preferences for the Mac app, persisted in `UserDefaults` under `kuroSpeak.*` keys.
 /// Every setting is written through on change. Defaults favor privacy: nothing is saved to
 /// disk and the experimental AI cleanup is off until the user opts in.
 @MainActor @Observable
 final class MacSettings {
-    static let triggerModes = ["toggle", "hold"]
     static let clipboardRestoreDelayRange = 200...2000
+    private static let maxStoredRulesBytes = 256 * 1024
 
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var revertingRules = false
+    private(set) var rulesLoadFailed = false
 
     var shortcutKeyCode: UInt32 {
         didSet { store(Int(shortcutKeyCode), "shortcutKeyCode") }
@@ -43,12 +24,13 @@ final class MacSettings {
     /// Either "toggle" or "hold". Any other value falls back to "toggle".
     var triggerModeRawValue: String {
         didSet {
-            if !Self.triggerModes.contains(triggerModeRawValue) {
-                triggerModeRawValue = "toggle"
+            if DictationTriggerMode(rawValue: triggerModeRawValue) == nil {
+                triggerModeRawValue = DictationTriggerMode.toggle.rawValue
             }
             store(triggerModeRawValue, "triggerMode")
         }
     }
+    var triggerMode: DictationTriggerMode { DictationTriggerMode(rawValue: triggerModeRawValue) ?? .toggle }
     var localeIdentifier: String {
         didSet { store(localeIdentifier, "localeIdentifier") }
     }
@@ -86,8 +68,20 @@ final class MacSettings {
     var onboardingCompleted: Bool {
         didSet { store(onboardingCompleted, "onboardingCompleted") }
     }
-    var dictionaryRules: [DictionaryRule] {
-        didSet { store(try? JSONEncoder().encode(dictionaryRules), "dictionaryRules") }
+    var dictionaryRules: [TranscriptPolish.Rule] {
+        didSet {
+            guard !revertingRules else { return }
+            guard Set(dictionaryRules.map(\.id)).count == dictionaryRules.count,
+                  let data = try? JSONEncoder().encode(dictionaryRules),
+                  data.count <= Self.maxStoredRulesBytes else {
+                revertingRules = true
+                dictionaryRules = oldValue
+                revertingRules = false
+                return
+            }
+            rulesLoadFailed = false
+            store(data, "dictionaryRules")
+        }
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -97,8 +91,8 @@ final class MacSettings {
         }
         shortcutKeyCode = UInt32(clamping: read("shortcutKeyCode", Int(kVK_Space)))
         shortcutModifiers = UInt32(clamping: read("shortcutModifiers", controlKey | shiftKey))
-        let mode: String = read("triggerMode", "toggle")
-        triggerModeRawValue = Self.triggerModes.contains(mode) ? mode : "toggle"
+        let mode: String = read("triggerMode", DictationTriggerMode.toggle.rawValue)
+        triggerModeRawValue = DictationTriggerMode(rawValue: mode)?.rawValue ?? DictationTriggerMode.toggle.rawValue
         localeIdentifier = read("localeIdentifier", "en_US")
         preferredInputDeviceUID = defaults.string(forKey: "kuroSpeak.preferredInputDeviceUID")
         removeFillers = read("removeFillers", false)
@@ -109,8 +103,20 @@ final class MacSettings {
         saveHistoryToDisk = read("saveHistoryToDisk", false)
         experimentalAICleanupEnabled = read("experimentalAICleanupEnabled", false)
         onboardingCompleted = read("onboardingCompleted", false)
-        dictionaryRules = (defaults.data(forKey: "kuroSpeak.dictionaryRules"))
-            .flatMap { try? JSONDecoder().decode([DictionaryRule].self, from: $0) } ?? []
+        if let data = defaults.data(forKey: "kuroSpeak.dictionaryRules") {
+            if data.count <= Self.maxStoredRulesBytes,
+               let decoded = try? JSONDecoder().decode([TranscriptPolish.Rule].self, from: data),
+               Set(decoded.map(\.id)).count == decoded.count {
+                dictionaryRules = decoded
+                rulesLoadFailed = false
+            } else {
+                dictionaryRules = []
+                rulesLoadFailed = true
+            }
+        } else {
+            dictionaryRules = []
+            rulesLoadFailed = false
+        }
     }
 
     var launchAtLoginEnabled: Bool { SMAppService.mainApp.status == .enabled }

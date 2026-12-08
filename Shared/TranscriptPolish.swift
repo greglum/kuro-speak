@@ -1,37 +1,19 @@
 import Foundation
 
-struct TranscriptPolish: Sendable, Equatable {
+enum TranscriptPolish {
     struct Rule: Sendable, Codable, Equatable, Identifiable {
-        var id: UUID
+        var id: UUID = UUID()
         var trigger: String
         var replacement: String
         var caseSensitive: Bool = false
         var isSnippet: Bool = false
         var enabled: Bool = true
-
-        init(
-            id: UUID = UUID(), trigger: String, replacement: String, caseSensitive: Bool = false,
-            isSnippet: Bool = false, enabled: Bool = true
-        ) {
-            self.id = id
-            self.trigger = trigger
-            self.replacement = replacement
-            self.caseSensitive = caseSensitive
-            self.isSnippet = isSnippet
-            self.enabled = enabled
-        }
     }
 
-    struct Options: Sendable, Codable, Equatable {
+    struct Options: Sendable {
         var rules: [Rule] = []
         var removeFillers: Bool = false
         var capitalizeSentences: Bool = false
-
-        init(rules: [Rule] = [], removeFillers: Bool = false, capitalizeSentences: Bool = false) {
-            self.rules = rules
-            self.removeFillers = removeFillers
-            self.capitalizeSentences = capitalizeSentences
-        }
     }
 
     static func apply(_ text: String, options: Options) -> String {

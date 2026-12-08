@@ -108,15 +108,12 @@ enum SpeechAssets {
         await AssetInventory.release(reservedLocale: resolved)
     }
 
-    static func transcriber(
-        locale: Locale,
-        attributeOptions: Set<SpeechTranscriber.ResultAttributeOption> = []
-    ) -> SpeechTranscriber {
+    static func transcriber(locale: Locale) -> SpeechTranscriber {
         SpeechTranscriber(
             locale: locale,
             transcriptionOptions: [],
             reportingOptions: [.volatileResults, .fastResults],
-            attributeOptions: attributeOptions
+            attributeOptions: []
         )
     }
 }

@@ -15,6 +15,7 @@ final class MacDictation {
         var pressStart: ContinuousClock.Instant?
         var startedAt: ContinuousClock.Instant?
         var escapeOn = false
+        var livePreviewText = ""
     }
 
     let settings = MacSettings()
@@ -30,7 +31,6 @@ final class MacDictation {
     private(set) var status = "Ready"
     private(set) var pendingText: String?
     private(set) var shortcutError: String?
-    private(set) var livePreviewText = ""
 
     @ObservationIgnored private var active = ActiveContext()
     @ObservationIgnored private var tasks: [TaskKey: VoidTask] = [:]
@@ -88,20 +88,9 @@ final class MacDictation {
     }
     isolated deinit { tearDown() }
 
-    func cleanupForTermination() {
-        clearFailure()
-        clearPending()
-        tearDown()
-        status = "Ready"
-    }
-    func requestAccessibility() {
-        clearFailure()
-        permissions.promptAccessibilityAccess()
-    }
-    func openMicrophoneSettings() {
-        clearFailure()
-        permissions.openMicrophoneSettings()
-    }
+    func cleanupForTermination() { clearFailure(); clearPending(); tearDown(); status = "Ready" }
+    func requestAccessibility() { clearFailure(); permissions.promptAccessibilityAccess() }
+    func openMicrophoneSettings() { clearFailure(); permissions.openMicrophoneSettings() }
     func openSettings() {
         windowHost.present(id: "settings", title: "Kuro Speak Settings", size: .init(width: 680, height: 480), resizable: true) {
             SettingsView(
@@ -114,7 +103,7 @@ final class MacDictation {
         }
     }
     func openOnboarding() {
-        windowHost.present(id: "onboarding", title: "Welcome to Kuro Speak", size: .init(width: 540, height: 440)) {
+        windowHost.present(id: "onboarding", title: "Welcome to Kuro Speak", size: OnboardingView.windowSize) {
             OnboardingView(settings: settings, permissions: permissions) { [weak self] in self?.windowHost.close(id: "onboarding") }
         }
     }
@@ -128,7 +117,7 @@ final class MacDictation {
             shortcutError = nil
             return nil
         } catch {
-            if hotKey == nil { shortcutError = error.localizedDescription }
+            if hotKey?.isRegistered != true { shortcutError = error.localizedDescription }
             return error.localizedDescription
         }
     }
@@ -146,10 +135,11 @@ final class MacDictation {
         if phase == .idle { applyExplicitCopy(copied, clearRecovery: false) }
     }
     func discard() {
-        guard phase == .idle else { return }
+        guard phase == .idle, pendingText != nil else { return }
         clearFailure()
         clearPending(status: "Ready")
         hud.hide()
+        announce(status)
     }
     func retryInsert() {
         guard phase == .idle, let text = pendingText else { return }
@@ -160,9 +150,10 @@ final class MacDictation {
             announce(missing)
             return
         }
-        applyOutcome(MacDictationSession.deliverText(text, to: target, settings: settings, missingMessage: missing), beepOnRecovery: false)
+        applyOutcome(MacDictationSession.deliverText(text, to: target, settings: settings, missingMessage: "Transcript ready to copy"), beepOnRecovery: false)
     }
-    func cancel() {
+    func cancel(announcing: Bool = true) {
+        guard phase != .idle else { return }
         let old = phase
         clearFailure()
         resetSession()
@@ -172,6 +163,7 @@ final class MacDictation {
         case .processing: "Transcription canceled"
         default: "Recording canceled"
         }
+        if announcing { announce(status) }
     }
 
     func toggle(from source: Trigger) {
@@ -190,24 +182,39 @@ final class MacDictation {
                 ? MacDictationSession.noTargetMessage(accessibilityEnabled: accessibilityEnabled) : nil
             let attempt = UUID()
             phase = .preparing(attempt)
-            livePreviewText = ""
+            active.livePreviewText = ""
             status = "Preparing microphone and speech model…"
             hud.update(.preparing(message: status))
             tasks[.prep] = Task { await start(attempt) }
         case .preparing:
             cancel()
-            if source == .shortcut { announce(status) }
         case .recording: finish()
         case .processing: beepIfShortcut(source)
         }
     }
 
+    struct ExplicitCopyDecision: Equatable { let clearPending: Bool; let status: String; let hudPhase: DictationHUDState.Phase; let announcement: String }
+
+    static func resolveExplicitCopy(copied: Bool, clearRecovery: Bool, pendingText: String?, currentStatus: String) -> ExplicitCopyDecision {
+        let message = copied ? "Transcript copied" : "Could not copy the transcript."
+        if copied && clearRecovery {
+            return .init(clearPending: true, status: message, hudPhase: .delivered(message: "Copied"), announcement: message)
+        }
+        if let pendingText {
+            let recoveryStatus = clearRecovery ? message : currentStatus
+            return .init(clearPending: false, status: recoveryStatus, hudPhase: .recovery(status: recoveryStatus, preview: pendingText), announcement: message)
+        }
+        return .init(clearPending: false, status: message, hudPhase: copied ? .delivered(message: "Copied") : .error(message: message), announcement: message)
+    }
+
     private func applyExplicitCopy(_ copied: Bool, clearRecovery: Bool) {
         clearFailure()
-        let message = copied ? "Transcript copied" : "Could not copy the transcript."
-        if copied && clearRecovery { clearPending(status: message) } else { status = message }
-        hud.update(copied ? .delivered(message: "Copied") : .error(message: message))
-        announce(message)
+        let decision = Self.resolveExplicitCopy(
+            copied: copied, clearRecovery: clearRecovery, pendingText: pendingText, currentStatus: status
+        )
+        if decision.clearPending { clearPending(status: decision.status) } else { status = decision.status }
+        hud.update(decision.hudPhase)
+        announce(decision.announcement)
     }
     private func observe(_ c: NotificationCenter, _ n: Notification.Name, _ f: @escaping @MainActor (MacDictation) -> Void) -> (NotificationCenter, any NSObjectProtocol) {
         (c, c.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { if let self { f(self) } } })
@@ -224,7 +231,6 @@ final class MacDictation {
             onEscape: { [weak self] in
                 guard let self, canCancel else { return }
                 cancel()
-                announce(status)
             }
         )
     }
@@ -237,13 +243,11 @@ final class MacDictation {
         let pressed = active.pressStart
         active.pressStart = nil
         guard let pressed else { return }
-        let mode = DictationTriggerMode(rawValue: settings.triggerModeRawValue) ?? .toggle
-        guard HoldReleasePolicy.shouldFinishOnRelease(mode: mode, heldFor: pressed.duration(to: .now)) else { return }
+        guard HoldReleasePolicy.shouldFinishOnRelease(mode: settings.triggerMode, heldFor: pressed.duration(to: .now)) else { return }
         if isRecording {
             finish()
         } else if case .preparing = phase {
             cancel()
-            announce(status)
         }
     }
     private func failRecording(_ message: String) {
@@ -264,7 +268,7 @@ final class MacDictation {
                 settings: settings,
                 onVolatile: { [weak self] preview in
                     guard let self, phase == .recording(id) else { return }
-                    livePreviewText = preview
+                    active.livePreviewText = preview
                     if settings.showLivePreviewInHUD { pushHUD() }
                 },
                 onFailure: { [weak self] error in
@@ -298,12 +302,12 @@ final class MacDictation {
         guard isRecording else { return }
         active.escapeOn = false
         hotKey?.setEscapeCancelEnabled(false)
-        cancel(.limit, .hud)
+        cancelTasks(.limit, .hud)
         active.pressStart = nil
         active.startedAt = nil
         let src = active.trigger
         guard let fn = session.stopCaptureAndTakeFinish() else {
-            cancel()
+            cancel(announcing: false)
             signalFailure(DictationError.emptyRecording.localizedDescription, from: src)
             return
         }
@@ -322,7 +326,6 @@ final class MacDictation {
                 tasks[.process] = nil
                 session.finishDeliveredSession()
                 active = ActiveContext()
-                livePreviewText = ""
                 phase = .idle
             }
         }
@@ -357,12 +360,12 @@ final class MacDictation {
         let elapsed = active.startedAt.map { Int($0.duration(to: .now).components.seconds) } ?? 0
         hud.update(.recording(
             elapsedSeconds: max(0, elapsed), limitSeconds: 180, level: session.currentLevel,
-            livePreview: livePreviewText, showLivePreview: settings.showLivePreviewInHUD, escapeCancelAvailable: active.escapeOn
+            livePreview: active.livePreviewText, showLivePreview: settings.showLivePreviewInHUD, escapeCancelAvailable: active.escapeOn
         ))
     }
-    private func cancel(_ keys: TaskKey...) { for key in keys { tasks.removeValue(forKey: key)?.cancel() } }
+    private func cancelTasks(_ keys: TaskKey...) { for key in keys { tasks.removeValue(forKey: key)?.cancel() } }
     private func after(_ key: TaskKey, _ delay: Duration, _ work: @escaping @MainActor (MacDictation) -> Void) {
-        cancel(key)
+        cancelTasks(key)
         tasks[key] = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self else { return }
@@ -371,26 +374,25 @@ final class MacDictation {
         }
     }
     private func resetSession(trackCleanup: Bool = true) {
-        cancel(.prep, .limit, .process, .hud)
+        cancelTasks(.prep, .limit, .process, .hud)
         active.escapeOn = false
         hotKey?.setEscapeCancelEnabled(false)
-        session.cancelActive(trackCleanup: trackCleanup)
+        if trackCleanup { session.cancelActive() } else { session.tearDown() }
         active = ActiveContext()
-        livePreviewText = ""
         phase = .idle
     }
     private func tearDown() {
-        cancel(.ax, .pending, .fail)
+        cancelTasks(.ax, .pending, .fail)
         resetSession(trackCleanup: false)
-        session.tearDown()
+        hotKey = nil
         hud.hide()
-        permissions.stopMonitoring()
+        permissions.stopAllMonitoring()
         windowHost.closeAll()
         for (center, token) in observers { center.removeObserver(token) }
         observers.removeAll()
     }
     private func clearPending(status newStatus: String? = nil) {
-        cancel(.pending)
+        cancelTasks(.pending)
         pendingText = nil
         if let newStatus { status = newStatus }
     }
@@ -407,14 +409,15 @@ final class MacDictation {
         }
     }
     private func clearFailure() {
-        cancel(.fail)
+        cancelTasks(.fail)
         showsFailure = false
     }
     private func signalFailure(_ message: String, from source: Trigger) {
         clearFailure()
         status = message
         hud.update(.error(message: message))
-        beepIfShortcut(source)
+        if source == .shortcut { NSSound.beep() }
+        announce(message)
         showsFailure = true
         after(.fail, .seconds(10)) { $0.clearFailure() }
     }

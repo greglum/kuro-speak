@@ -6,9 +6,10 @@ import UIKit
 @Observable
 final class MobileDictation {
     private let transport = KeyboardSession()
+    let textPreferences = CompanionTextPreferences()
     private var microphone = DictationMicrophone()
     private var session: UUID?
-    private var startup: UUID?
+    private var startup: (id: UUID, task: Task<Void, Never>)?
     private var ticket = UUID()
     private var delivery: KeyboardSession.Delivery?
     private var deliveryText: String?
@@ -17,14 +18,13 @@ final class MobileDictation {
     private var transcription: Task<Void, Never>?
     private var transcriptionID: UUID?
     private var transcriptionURL: URL?
-    private var startupTask: Task<Void, Never>?
     private var recoveryTimer: Task<Void, Never>?
     private var lastDelivery: (ticket: UUID, claim: UUID)?
     private var backgroundTask: (id: UIBackgroundTaskIdentifier, job: UUID)?
     private var prepared = false
 
     private(set) var phase = KeyboardSession.Phase.ready
-    var isStarting: Bool { startup != nil || startupTask != nil }
+    var isStarting: Bool { startup != nil }
     var isActive: Bool { session != nil }
     var isFinishingTranscription: Bool { !isActive && transcription != nil }
     var hasPendingRecovery: Bool { !isActive && (transcript != nil || transcription != nil) }
@@ -38,7 +38,7 @@ final class MobileDictation {
     }
 
     isolated deinit {
-        startupTask?.cancel()
+        startup?.task.cancel()
         heartbeat?.cancel()
         clearRecoveryTimer()
         clearTranscription()
@@ -52,29 +52,27 @@ final class MobileDictation {
 
     func beginEnabling() {
         guard canStartSession else { return }
-        startupTask = Task { await enable() }
+        let attempt = UUID()
+        message = nil
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.enable(attempt: attempt)
+        }
+        startup = (attempt, task)
     }
 
-    func enable() async {
-        guard startup == nil, !isActive, !hasPendingRecovery else { return }
-        let attempt = UUID()
-        startup = attempt
-        message = nil
-        defer {
-            if startup == attempt {
-                startup = nil
-                startupTask = nil
-            }
-        }
+    private func enable(attempt: UUID) async {
+        guard startup?.id == attempt, !Task.isCancelled else { return }
+        defer { if startup?.id == attempt { startup = nil } }
         do {
             guard transport != nil else { throw DictationError.sharedContainerUnavailable }
             guard await AVAudioApplication.requestRecordPermission() else {
                 throw DictationError.microphoneDenied
             }
-            guard startup == attempt, !Task.isCancelled else { return }
+            guard startup?.id == attempt, !Task.isCancelled else { return }
             if !prepared {
                 try await LocalSpeech.prepare()
-                guard startup == attempt, !Task.isCancelled else { return }
+                guard startup?.id == attempt, !Task.isCancelled else { return }
                 prepared = true
             }
             guard UIApplication.shared.applicationState != .background else {
@@ -99,7 +97,7 @@ final class MobileDictation {
                 }
             }
         } catch {
-            if startup == attempt { end(message: error.localizedDescription) }
+            if startup?.id == attempt { end(message: error.localizedDescription) }
         }
     }
 
@@ -112,8 +110,8 @@ final class MobileDictation {
             (phase == .delivering && completes(command, ticket: ticket, claim: delivery?.claim)) ||
             (phase == .recovery && lastDelivery.map { completes(command, ticket: $0.ticket, claim: $0.claim) } == true)
         )
-        startupTask?.cancel()
-        startupTask = nil
+        startup?.task.cancel()
+        startup = nil
         heartbeat?.cancel()
         heartbeat = nil
         let wasRecovery = wasActive && phase == .recovery
@@ -132,7 +130,6 @@ final class MobileDictation {
         } else if !keepTranscription {
             clearTranscription()
         }
-        startup = nil
         session = nil
         lastDelivery = nil
         let retained = (wasActive && preserveTranscript && !alreadyCompleted) ? (transcript ?? deliveryText) : nil
@@ -254,34 +251,35 @@ final class MobileDictation {
             let job = UUID()
             transcriptionID = job
             _ = beginBackgroundTranscription(for: job)
-            transcription = Task {
+            transcription = Task { [weak self] in
                 defer {
                     try? FileManager.default.removeItem(at: url)
-                    if self.transcriptionID == job {
+                    if let self, self.transcriptionID == job {
                         self.transcription = nil
                         self.transcriptionID = nil
                         self.transcriptionURL = nil
                     }
-                    self.endBackgroundTask(for: job)
+                    self?.endBackgroundTask(for: job)
                 }
                 do {
-                    let text = try await LocalSpeech.transcribe(url)
-                    guard self.transcriptionID == job, !Task.isCancelled else { return }
+                    let raw = try await LocalSpeech.transcribe(url)
+                    guard let self, self.transcriptionID == job, !Task.isCancelled else { return }
+                    guard let text = self.textPreferences.polish(raw) else { throw DictationError.emptyRecording }
                     if self.session == session {
-                        transcript = text
-                        transition(to: .result, expiresIn: .seconds(45))
-                        _ = publishStatus()
-                    } else if !isActive {
-                        retainTranscript(text, message: "Transcript recovered. Copy or discard below.")
+                        self.transcript = text
+                        self.transition(to: .result, expiresIn: .seconds(45))
+                        _ = self.publishStatus()
+                    } else if !self.isActive {
+                        self.retainTranscript(text, message: "Transcript recovered. Copy or discard below.")
                     }
                 } catch {
-                    guard self.transcriptionID == job, !Task.isCancelled else { return }
+                    guard let self, self.transcriptionID == job, !Task.isCancelled else { return }
                     if self.session == session {
-                        message = error.localizedDescription
-                        transition(to: .failed, expiresIn: .seconds(300))
-                        _ = publishStatus()
-                    } else if !isActive {
-                        message = error.localizedDescription
+                        self.message = error.localizedDescription
+                        self.transition(to: .failed, expiresIn: .seconds(300))
+                        _ = self.publishStatus()
+                    } else if !self.isActive {
+                        self.message = error.localizedDescription
                     }
                 }
             }

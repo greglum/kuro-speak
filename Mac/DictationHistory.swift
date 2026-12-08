@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Observation
 
@@ -67,10 +68,19 @@ final class DictationHistory {
                 at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
             )
             try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
-            try JSONEncoder().encode(entries).write(to: fileURL, options: .atomic)
-            try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
             try excludeFromBackup(directory)
-            try excludeFromBackup(fileURL)
+            let staged = directory.appendingPathComponent(".history-\(UUID().uuidString).tmp")
+            do {
+                try JSONEncoder().encode(entries).write(to: staged, options: .withoutOverwriting)
+                try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: staged.path)
+                try excludeFromBackup(staged)
+                if rename(staged.path, fileURL.path) != 0 {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+            } catch {
+                try? manager.removeItem(at: staged)
+                throw error
+            }
         } catch {
             // History is best effort. A failed write must never interrupt dictation.
         }

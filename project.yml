@@ -29,7 +29,9 @@ targets:
     platform: iOS
     sources:
       - iOS
-      - Shared
+      - Shared/LocalDictation.swift
+      - Shared/KeyboardSession.swift
+      - Shared/TranscriptPolish.swift
     dependencies:
       - target: PromptDictationKeyboard
         embed: true

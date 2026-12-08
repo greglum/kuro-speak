@@ -186,7 +186,12 @@ end
             fail(yaml_path, line, f"{key} must be a literal relative path without variables, found {value!r}")
         return path
 
-    for cfg_key in ("configFiles", "targets/PromptDictationMobile/configFiles", "targets/PromptDictationKeyboard/configFiles"):
+    for cfg_key in (
+        "configFiles",
+        "targets/PromptDictationMac/configFiles",
+        "targets/PromptDictationMobile/configFiles",
+        "targets/PromptDictationKeyboard/configFiles",
+    ):
         val, line = project_value(cfg_key)
         if val is not None:
             fail(yaml_path, line, f"{cfg_key} is not allowed")
@@ -223,6 +228,8 @@ end
 
     check_project("targets/PromptDictationMac/settings/base/GENERATE_INFOPLIST_FILE", True)
     check_no_setting_override("targets/PromptDictationMac", "GENERATE_INFOPLIST_FILE", True)
+    for forbidden in ("SRCROOT", "PROJECT_DIR"):
+        check_no_setting_override("targets/PromptDictationMac", forbidden, None)
     check_project("targets/PromptDictationKeyboard/settings/base/APPLICATION_EXTENSION_API_ONLY", True)
     check_no_setting_override("targets/PromptDictationKeyboard", "APPLICATION_EXTENSION_API_ONLY", True)
     keyboard_extension = {

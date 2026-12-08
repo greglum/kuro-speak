@@ -12,6 +12,7 @@ fi
 project_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 
 python3 -B "$project_dir/scripts/check-config-and-privacy.py" "$project_dir"
+python3 -B "$project_dir/scripts/check_privacy_gate_tests.py"
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/prompt-dictation.XXXXXX")
 child_pid=""
@@ -86,6 +87,14 @@ xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
     "$project_dir/Mac/WindowHost.swift" \
     "$project_dir/Mac/AudioInputDevices.swift" \
     "$project_dir/Mac/SpeechAssets.swift" \
+    "$project_dir/Mac/MacAudioCapture.swift" \
+    "$project_dir/Mac/StreamingSpeech.swift" \
+    "$project_dir/Mac/MacDictationSession.swift" \
+    "$project_dir/Mac/MacDictation.swift" \
+    "$project_dir/Mac/ShortcutRecorderField.swift" \
+    "$project_dir/Mac/SettingsView.swift" \
+    "$project_dir/Mac/DictionaryRulesSettings.swift" \
+    "$project_dir/Mac/OnboardingView.swift" \
     "$project_dir/Shared/LocalDictation.swift" \
     "$project_dir/Shared/TranscriptPolish.swift" \
     -o "$scratch/check-mac-desktop"
@@ -106,10 +115,11 @@ run_fixture() {
 
 run_fixture "Mac desktop" "$scratch/check-mac-desktop"
 
-xcrun swiftc -swift-version 6 \
+xcrun swiftc -swift-version 6 -warnings-as-errors \
     "$project_dir/Shared/LocalDictation.swift" \
     "$project_dir/Shared/TranscriptPolish.swift" \
     "$project_dir/Shared/KeyboardSession.swift" \
+    "$project_dir/iOS/CompanionTextPreferences.swift" \
     "$project_dir/scripts/CheckLocalSpeech.swift" \
     "$project_dir/scripts/CheckTranscriptPolish.swift" \
     -o "$scratch/transcribe"

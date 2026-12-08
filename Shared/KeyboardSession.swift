@@ -101,7 +101,7 @@ struct KeyboardSession {
         guard let files = try? FileManager.default.contentsOfDirectory(at: container, includingPropertiesForKeys: nil) else {
             return
         }
-        for url in files where isDeliveryFile(url) {
+        for url in files where isDeliveryFile(url) || isStagingFile(url) {
             try? FileManager.default.removeItem(at: url)
         }
     }
@@ -127,6 +127,10 @@ struct KeyboardSession {
         return url.pathExtension == "json" && (name.hasPrefix("delivery-") || name.hasPrefix("claimed-"))
     }
 
+    private func isStagingFile(_ url: URL) -> Bool {
+        url.pathExtension == "json" && url.lastPathComponent.hasPrefix(".tmp-")
+    }
+
     private func deliveryName(for claim: UUID) -> String { "delivery-\(claim.uuidString).json" }
 
     private func read<T: Decodable>(_ type: T.Type, _ name: String) -> T? {
@@ -135,13 +139,22 @@ struct KeyboardSession {
     }
 
     private func write(_ value: some Encodable, _ name: String) throws {
-        var destination = container.appendingPathComponent(name)
-        try JSONEncoder().encode(value).write(
-            to: destination,
-            options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
-        )
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try destination.setResourceValues(values)
+        let destination = container.appendingPathComponent(name)
+        var staged = container.appendingPathComponent(".tmp-\(UUID().uuidString)-\(name)")
+        do {
+            try JSONEncoder().encode(value).write(
+                to: staged,
+                options: [.withoutOverwriting, .completeFileProtectionUntilFirstUserAuthentication]
+            )
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try staged.setResourceValues(values)
+            if rename(staged.path, destination.path) != 0 {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: staged)
+            throw error
+        }
     }
 }

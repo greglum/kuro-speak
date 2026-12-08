@@ -66,7 +66,7 @@ struct SettingsView: View {
         switch selection ?? .general {
         case .general: generalSection
         case .audioLanguage: audioLanguageSection
-        case .textDictionary: textDictionarySection
+        case .textDictionary: DictionaryRulesSettings(settings: settings)
         case .historyPrivacy: historyPrivacySection
         case .permissions: permissionsSection
         }
@@ -74,13 +74,10 @@ struct SettingsView: View {
 
     private var generalSection: some View {
         @Bindable var s = settings
-        let shortcut = Binding(
-            get: { DictationShortcut(keyCode: settings.shortcutKeyCode, carbonModifiers: settings.shortcutModifiers) },
-            set: { settings.shortcutKeyCode = $0.keyCode; settings.shortcutModifiers = $0.carbonModifiers }
-        )
+        let shortcut = DictationShortcut(keyCode: settings.shortcutKeyCode, carbonModifiers: settings.shortcutModifiers)
         let triggerMode = Binding(
-            get: { DictationTriggerMode(rawValue: settings.triggerModeRawValue) ?? .toggle },
-            set: { settings.triggerModeRawValue = $0.rawValue; onTriggerModeChange($0) }
+            get: { settings.triggerMode },
+            set: { onTriggerModeChange($0) }
         )
         let loginToggle = Binding(
             get: { launchAtLogin },
@@ -165,51 +162,6 @@ struct SettingsView: View {
                 }
             }
         }
-    }
-
-    private var textDictionarySection: some View {
-        @Bindable var s = settings
-        return Form {
-            Section("Transcript Cleanup") {
-                Toggle("Remove filler words", isOn: $s.removeFillers)
-                Toggle("Capitalize sentences", isOn: $s.capitalizeSentences)
-                Toggle("Experimental on-device AI cleanup", isOn: $s.experimentalAICleanupEnabled)
-                Label(
-                    TranscriptRewriter.isAvailable ? "On-device model available." : "On-device model unavailable on this Mac.",
-                    systemImage: TranscriptRewriter.isAvailable ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
-                )
-                .font(.caption).foregroundStyle(TranscriptRewriter.isAvailable ? .green : .orange)
-                Text("Zero-cloud: runs strictly on-device. Adjusts only punctuation and capitalization while preserving every word, number, path, and identifier.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Custom Vocabulary & Snippets") {
-                if settings.dictionaryRules.isEmpty {
-                    Text("No custom vocabulary or snippet rules yet.").foregroundStyle(.secondary)
-                } else {
-                    ForEach($s.dictionaryRules) { $rule in dictionaryRuleRow($rule) }
-                }
-                Button("Add Rule") { settings.dictionaryRules.append(DictionaryRule(trigger: "", replacement: "")) }
-            }
-        }
-        .formStyle(.grouped)
-    }
-
-    private func dictionaryRuleRow(_ rule: Binding<DictionaryRule>) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Toggle("", isOn: rule.enabled).labelsHidden()
-                TextField("Spoken trigger", text: rule.trigger)
-                TextField("Replacement", text: rule.replacement, axis: .vertical).lineLimit(rule.wrappedValue.isSnippet ? 2...5 : 1...1)
-                Button(role: .destructive) {
-                    let id = rule.wrappedValue.id; settings.dictionaryRules.removeAll { $0.id == id }
-                } label: { Image(systemName: "trash") }
-                    .buttonStyle(.borderless).accessibilityLabel("Delete rule")
-            }
-            HStack(spacing: 16) {
-                Toggle("Multiline snippet", isOn: rule.isSnippet)
-                Toggle("Case sensitive", isOn: rule.caseSensitive)
-            }.font(.caption)
-        }.padding(.vertical, 2)
     }
 
     private var historyPrivacySection: some View {

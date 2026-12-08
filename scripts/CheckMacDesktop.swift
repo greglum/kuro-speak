@@ -31,6 +31,7 @@ private final class PasteboardReadProbe: NSObject, NSPasteboardItemDataProvider 
         try await checkHUD()
         try checkWindowHost()
         try checkPermissionMonitor()
+        try checkDictationRecoveryAndShortcuts()
         print("Mac desktop offline fixtures passed")
     }
 
@@ -50,13 +51,77 @@ private final class PasteboardReadProbe: NSObject, NSPasteboardItemDataProvider 
 
         let settings = MacSettings(defaults: defaults)
         try require(settings.dictionaryRules.isEmpty, "Corrupt dictionary should fall back to no rules")
+        try require(settings.rulesLoadFailed, "Corrupt dictionary load should flag rulesLoadFailed")
+        try require(defaults.data(forKey: "kuroSpeak.dictionaryRules") == Data("{".utf8), "Corrupt dictionary load must leave stored data untouched")
         try require(settings.triggerModeRawValue == "toggle", "Invalid stored trigger mode should fall back to toggle")
         try require(settings.clipboardRestoreDelayMs == 200, "Stored delay should clamp to 200 ms")
         try require(!settings.saveHistoryToDisk && !settings.experimentalAICleanupEnabled, "Privacy opt-ins must default off")
 
+        let duplicateID = UUID()
+        let duplicateData = try JSONEncoder().encode([
+            TranscriptPolish.Rule(id: duplicateID, trigger: "first", replacement: "one"),
+            TranscriptPolish.Rule(id: duplicateID, trigger: "second", replacement: "two"),
+        ])
+        defaults.set(duplicateData, forKey: "kuroSpeak.dictionaryRules")
+        let duplicateLoad = MacSettings(defaults: defaults)
+        try require(duplicateLoad.dictionaryRules.isEmpty, "Duplicate-ID dictionary rules JSON must fall back to empty")
+        try require(duplicateLoad.rulesLoadFailed, "Duplicate-ID dictionary load should flag rulesLoadFailed")
+        try require(defaults.data(forKey: "kuroSpeak.dictionaryRules") == duplicateData, "Duplicate-ID load must leave stored dictionary data unchanged")
+
+        let oversizedData = try JSONEncoder().encode([
+            TranscriptPolish.Rule(trigger: "huge", replacement: String(repeating: "x", count: 256 * 1024 + 1)),
+        ])
+        try require(oversizedData.count > 256 * 1024, "Oversized dictionary rules fixture must exceed 256 KiB")
+        defaults.set(oversizedData, forKey: "kuroSpeak.dictionaryRules")
+        let oversizedLoad = MacSettings(defaults: defaults)
+        try require(oversizedLoad.dictionaryRules.isEmpty, "Oversized dictionary rules JSON must fall back to empty")
+        try require(oversizedLoad.rulesLoadFailed, "Oversized dictionary load should flag rulesLoadFailed")
+        try require(defaults.data(forKey: "kuroSpeak.dictionaryRules") == oversizedData, "Oversized load must leave stored dictionary data unchanged")
+
+        oversizedLoad.dictionaryRules = [
+            TranscriptPolish.Rule(id: duplicateID, trigger: "dup1", replacement: "one"),
+            TranscriptPolish.Rule(id: duplicateID, trigger: "dup2", replacement: "two"),
+        ]
+        try require(oversizedLoad.dictionaryRules.isEmpty, "Duplicate-ID rule assignment must revert to prior empty rules")
+        try require(oversizedLoad.rulesLoadFailed, "Rejected duplicate-ID rule assignment must preserve rulesLoadFailed")
+        try require(defaults.data(forKey: "kuroSpeak.dictionaryRules") == oversizedData, "Rejected duplicate-ID assignment must leave stored data untouched")
+
+        oversizedLoad.dictionaryRules = [
+            TranscriptPolish.Rule(trigger: "too-big", replacement: String(repeating: "y", count: 256 * 1024 + 1)),
+        ]
+        try require(oversizedLoad.dictionaryRules.isEmpty, "Oversized rule assignment must revert to prior empty rules")
+        try require(oversizedLoad.rulesLoadFailed, "Rejected oversized rule assignment must preserve rulesLoadFailed")
+        try require(defaults.data(forKey: "kuroSpeak.dictionaryRules") == oversizedData, "Rejected oversized assignment must leave stored data untouched")
+
+        let legacyID = UUID()
+        let legacyJSON = #"[{"id":"\#(legacyID.uuidString)","trigger":"legacy","replacement":"Legacy Value","caseSensitive":true,"isSnippet":false,"enabled":true}]"#
+        defaults.set(Data(legacyJSON.utf8), forKey: "kuroSpeak.dictionaryRules")
+        let legacy = MacSettings(defaults: defaults)
+        try require(!legacy.rulesLoadFailed, "Valid 6-key legacy JSON must not flag rulesLoadFailed")
+        try require(
+            legacy.dictionaryRules == [
+                TranscriptPolish.Rule(id: legacyID, trigger: "legacy", replacement: "Legacy Value", caseSensitive: true, isSnippet: false, enabled: true),
+            ],
+            "6-key legacy JSON must decode with exact fields"
+        )
+
         settings.triggerModeRawValue = "hold"
+        try require(settings.triggerMode == .hold, "triggerMode should reflect hold")
         settings.triggerModeRawValue = "invalid"
-        try require(settings.triggerModeRawValue == "toggle", "Invalid trigger assignment should fall back to toggle")
+        try require(settings.triggerModeRawValue == "toggle" && settings.triggerMode == .toggle, "Invalid trigger assignment should fall back to toggle")
+        let rule = TranscriptPolish.Rule(
+            trigger: "ks", replacement: "Kuro Speak", caseSensitive: true, isSnippet: true, enabled: false
+        )
+        settings.dictionaryRules = [rule]
+        try require(!settings.rulesLoadFailed, "Saving valid dictionary rules must clear rulesLoadFailed")
+        let savedData = defaults.data(forKey: "kuroSpeak.dictionaryRules")
+        let reloaded = MacSettings(defaults: defaults)
+        try require(reloaded.dictionaryRules == [rule] && !reloaded.rulesLoadFailed, "Stored dictionary rules must round-trip cleanly")
+        settings.dictionaryRules = [
+            TranscriptPolish.Rule(trigger: "huge-write", replacement: String(repeating: "z", count: 256 * 1024 + 1)),
+        ]
+        try require(settings.dictionaryRules == [rule] && !settings.rulesLoadFailed, "Oversized rule assignment must revert to last valid rules")
+        try require(defaults.data(forKey: "kuroSpeak.dictionaryRules") == savedData, "Oversized rule assignment must leave valid stored JSON untouched")
         for (delay, expected) in [(10, 200), (99_999, 2000)] {
             settings.clipboardRestoreDelayMs = delay
             try require(settings.clipboardRestoreDelayMs == expected, "Assigned delay should clamp to \(expected) ms")
@@ -87,6 +152,34 @@ private final class PasteboardReadProbe: NSObject, NSPasteboardItemDataProvider 
             let values = try url.resourceValues(forKeys: [.isExcludedFromBackupKey])
             try require(values.isExcludedFromBackup == true, "Exclude \(url.lastPathComponent) from backup")
         }
+        let leftoverTemps = try manager.contentsOfDirectory(atPath: directory.path).filter { $0.hasPrefix(".history-") }
+        try require(leftoverTemps.isEmpty, "History persist must not leave temporary files behind")
+
+        if let lastID = history.entries.first?.id {
+            history.remove(id: lastID)
+            try require(manager.fileExists(atPath: file.path), "Removing one entry must keep remaining entries on disk")
+        }
+        if let finalID = history.entries.first?.id {
+            history.remove(id: finalID)
+            try require(!manager.fileExists(atPath: file.path), "Removing the final entry must delete history.json")
+        }
+
+        let clearedEntry = DictationHistoryEntry(
+            id: UUID(), timestamp: .now, text: "To clear", localeIdentifier: "en_US", destinationApp: nil, outcomeLabel: "Delivered"
+        )
+        history.record(clearedEntry)
+        try require(manager.fileExists(atPath: file.path), "Recording while persistence is on must write history.json")
+        history.clear()
+        try require(!manager.fileExists(atPath: file.path), "clear() must delete history.json")
+
+        let corruptRecovery = DictationHistory(maxEntries: 2, storageDirectory: directory)
+        let inMemoryEntry = DictationHistoryEntry(
+            id: UUID(), timestamp: .now, text: "Keep in memory", localeIdentifier: "en_US", destinationApp: nil, outcomeLabel: "Delivered"
+        )
+        corruptRecovery.record(inMemoryEntry)
+        try Data("{".utf8).write(to: file, options: .atomic)
+        corruptRecovery.setDiskPersistenceEnabled(true)
+        try require(corruptRecovery.entries == [inMemoryEntry], "Corrupt history.json must not drop in-memory entries")
 
         let freshHistory = DictationHistory(storageDirectory: directory)
         try require(!freshHistory.diskPersistenceEnabled, "Fresh history should start with persistence off")
@@ -117,6 +210,27 @@ private final class PasteboardReadProbe: NSObject, NSPasteboardItemDataProvider 
         try require(RewriteGuard.accept(original: original, rewritten: "Do not change src/main.swift."), "Accept punctuation and casing cleanup")
         try require(!RewriteGuard.accept(original: original, rewritten: "Do change src/main.swift."), "Reject dropped negation")
         try require(!RewriteGuard.accept(original: original, rewritten: "Do not change src/Main.swift."), "Preserve technical token casing")
+        try require(
+            RewriteGuard.accept(original: "use KuroSpeak now", rewritten: "Use KuroSpeak now.", customVocabulary: ["KuroSpeak"]),
+            "Accept preserved custom vocabulary"
+        )
+        try require(
+            !RewriteGuard.accept(original: "use KuroSpeak now", rewritten: "Use kurospeak now.", customVocabulary: ["KuroSpeak"]),
+            "Reject modified custom vocabulary"
+        )
+        try require(
+            !RewriteGuard.accept(original: "open https://example.com/a_b", rewritten: "Open HTTPS://example.com/a_b."),
+            "Preserve verbatim URL tokens"
+        )
+        try require(
+            RewriteGuard.accept(original: "call parseJSON first", rewritten: "Call parseJSON first."),
+            "Accept preserved camelCase identifier"
+        )
+        try require(
+            !RewriteGuard.accept(original: "call parseJSON first", rewritten: "Call parsejson first."),
+            "Reject changed camelCase identifier"
+        )
+        try require(!RewriteGuard.accept(original: "hello", rewritten: "   \n"), "Reject whitespace-only candidate")
     }
 
     private static func checkClipboard() async throws {
@@ -178,19 +292,81 @@ private final class PasteboardReadProbe: NSObject, NSPasteboardItemDataProvider 
 
         let options = InsertionTarget.DeliveryOptions(restoreClipboard: true, restoreDelayMs: 20)
         var posted: [String] = []
+        var sawTransient = true
         for text in ["First dictation", "Second dictation"] {
             let outcome = InsertionTarget.deliverViaPasteboard(
                 text, options: options, pasteboard: pasteboard, postPaste: {
+                    if pasteboard.data(forType: .init("org.nspasteboard.TransientType")) == nil { sawTransient = false }
                     posted.append(pasteboard.string(forType: .string) ?? "")
                 }
             )
             try require(outcome == .pasteRequested, "Expected scripted paste request for \(text)")
         }
-        try require(posted == ["First dictation", "Second dictation"], "Each paste should see its own dictation")
+        try require(sawTransient && posted == ["First dictation", "Second dictation"], "Each paste should see its own transient dictation")
         try await waitUntil("Overlapping pastes did not restore the original clipboard") {
             pasteboard.string(forType: .string) == payloads[0].1
         }
         try checkPayloads(payloads, on: pasteboard)
+
+        var unfocusedPosted = false
+        let unfocusedOutcome = InsertionTarget.deliverViaPasteboard(
+            "Unfocused draft",
+            options: options,
+            pasteboard: pasteboard,
+            isDestinationFocused: { false },
+            postPaste: { unfocusedPosted = true }
+        )
+        try require(
+            unfocusedOutcome == .clipboardOnly && !unfocusedPosted && pasteboard.string(forType: .string) == "Unfocused draft",
+            "Lost destination focus must return clipboardOnly without posting Cmd-V"
+        )
+
+        try require(ClipboardRestore.copyExplicit("Before external override", to: pasteboard), "Could not seed override fixture")
+        try require(
+            InsertionTarget.deliverViaPasteboard(
+                "Dictation before external copy",
+                options: InsertionTarget.DeliveryOptions(restoreClipboard: true, restoreDelayMs: 60),
+                pasteboard: pasteboard
+            ) == .pasteRequested,
+            "Expected scripted paste before external override"
+        )
+        try require(ClipboardRestore.copyExplicit("User override", to: pasteboard), "Could not simulate user clipboard write")
+        try await Task.sleep(for: .milliseconds(100))
+        try require(
+            pasteboard.string(forType: .string) == "User override",
+            "Pending restore timer must not overwrite an external clipboard write"
+        )
+
+        try require(ClipboardRestore.copyExplicit("Keep me", to: pasteboard), "Could not seed self-restore fixture")
+        try require(
+            InsertionTarget.deliverViaPasteboard(
+                "Dictation 1",
+                options: InsertionTarget.DeliveryOptions(restoreClipboard: true, restoreDelayMs: 30),
+                pasteboard: pasteboard
+            ) == .pasteRequested,
+            "Expected scripted paste request before self-restore"
+        )
+        let countDuringDictation2 = pasteboard.changeCount
+        try await waitUntil("Self-restore timer did not restore clipboard") {
+            pasteboard.string(forType: .string) == "Keep me"
+        }
+        try require(
+            InsertionTarget.isClipboardUnchanged(
+                initialChangeCount: countDuringDictation2,
+                currentChangeCount: pasteboard.changeCount,
+                pasteboardName: pasteboard.name
+            ),
+            "Self-triggered clipboard restore must not trip clipboardChanged for the next dictation"
+        )
+        try require(ClipboardRestore.copyExplicit("External write", to: pasteboard), "Could not write external change")
+        try require(
+            !InsertionTarget.isClipboardUnchanged(
+                initialChangeCount: countDuringDictation2,
+                currentChangeCount: pasteboard.changeCount,
+                pasteboardName: pasteboard.name
+            ),
+            "External clipboard write after self-restore must still trip clipboardChanged"
+        )
     }
 
     private static func captureLazyItem(_ identifier: String, on pasteboard: NSPasteboard) throws -> ClipboardSnapshotResult {
@@ -266,15 +442,85 @@ private final class PasteboardReadProbe: NSObject, NSPasteboardItemDataProvider 
         try require(window.styleMask.contains(.resizable), "Reused window did not update its style")
         window.close()
         try require(window.delegate == nil && window.contentViewController == nil, "Closing must detach the delegate and content controller")
+
+        let onboardingTitle = "Onboarding fixture window \(UUID())"
+        let onboardingSuite = "CheckMacDesktop.onboarding.\(UUID())"
+        guard let onboardingDefaults = UserDefaults(suiteName: onboardingSuite) else {
+            throw FixtureFailure(message: "Could not create an onboarding fixture defaults suite")
+        }
+        defer { onboardingDefaults.removePersistentDomain(forName: onboardingSuite) }
+        host.present(id: "onboarding-fixture", title: onboardingTitle, size: OnboardingView.windowSize) {
+            OnboardingView(settings: MacSettings(defaults: onboardingDefaults), permissions: PermissionMonitor()) {}
+        }
+        guard let onboardingWindow = NSApplication.shared.windows.first(where: { $0.title == onboardingTitle }) else {
+            throw FixtureFailure(message: "Window host did not create an onboarding fixture window")
+        }
+        try require(
+            onboardingWindow.contentLayoutRect.size == OnboardingView.windowSize,
+            "Onboarding window content size \(onboardingWindow.contentLayoutRect.size) clips OnboardingView \(OnboardingView.windowSize)"
+        )
     }
 
     private static func checkPermissionMonitor() throws {
         var monitor: PermissionMonitor? = PermissionMonitor()
         weak let weakMonitor = monitor
         monitor?.startMonitoring()
+        monitor?.startMonitoring()
+        try require(monitor?.isMonitoring == true, "Permission monitor did not start")
         monitor?.stopMonitoring()
+        try require(monitor?.isMonitoring == true, "Permission monitor stopped while a second window was still monitoring")
+        monitor?.stopMonitoring()
+        try require(monitor?.isMonitoring == false, "Permission monitor stayed active after final stop")
+        monitor?.stopMonitoring()
+        monitor?.startMonitoring()
+        monitor?.startMonitoring()
+        monitor?.stopAllMonitoring()
+        try require(monitor?.isMonitoring == false, "stopAllMonitoring must stop regardless of active window count")
         monitor?.startMonitoring()
         monitor = nil
         try require(weakMonitor == nil, "Permission monitor did not deallocate while monitoring")
+    }
+
+    private static func checkDictationRecoveryAndShortcuts() throws {
+        let failedRecoveryCopy = MacDictation.resolveExplicitCopy(
+            copied: false, clearRecovery: true, pendingText: "Draft", currentStatus: "Focus changed"
+        )
+        try require(
+            !failedRecoveryCopy.clearPending
+                && failedRecoveryCopy.hudPhase == .recovery(status: failedRecoveryCopy.announcement, preview: "Draft"),
+            "Failed recovery copy must keep recovery HUD visible"
+        )
+        let historyDuringRecovery = MacDictation.resolveExplicitCopy(
+            copied: true, clearRecovery: false, pendingText: "Draft", currentStatus: "Focus changed"
+        )
+        try require(
+            !historyDuringRecovery.clearPending && historyDuringRecovery.status == "Focus changed"
+                && historyDuringRecovery.hudPhase == .recovery(status: "Focus changed", preview: "Draft"),
+            "History copy must not overwrite active recovery HUD"
+        )
+        let clearedRecovery = MacDictation.resolveExplicitCopy(
+            copied: true, clearRecovery: true, pendingText: "Draft", currentStatus: "Focus changed"
+        )
+        try require(
+            clearedRecovery.clearPending && clearedRecovery.hudPhase == .delivered(message: "Copied"),
+            "Successful recovery copy must clear pending transcript and show Copied HUD"
+        )
+        let historyIdle = MacDictation.resolveExplicitCopy(
+            copied: true, clearRecovery: false, pendingText: nil, currentStatus: "Ready"
+        )
+        try require(
+            !historyIdle.clearPending && historyIdle.hudPhase == .delivered(message: "Copied"),
+            "Idle history copy must show Copied HUD"
+        )
+        var invalidThrew = false
+        do {
+            _ = try DictationHotKey(shortcut: DictationShortcut(keyCode: UInt32(kVK_Escape), carbonModifiers: 0), onPress: {})
+        } catch {
+            invalidThrew = true
+        }
+        try require(invalidThrew, "DictationHotKey must reject invalid shortcut")
+        let session = MacDictationSession()
+        session.tearDown()
+        try require(!session.isCaptureActive, "MacDictationSession.tearDown() must leave capture inactive")
     }
 }

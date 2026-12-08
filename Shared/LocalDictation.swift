@@ -27,9 +27,17 @@ enum LocalSpeech {
 
     static func prepare() async throws {
         let modules = [try transcriber()]
+        try Task.checkCancellation()
         if let request = try await AssetInventory.assetInstallationRequest(supporting: modules) {
-            try await request.downloadAndInstall()
+            let progress = request.progress
+            try await withTaskCancellationHandler {
+                try Task.checkCancellation()
+                try await request.downloadAndInstall()
+            } onCancel: {
+                progress.cancel()
+            }
         }
+        try Task.checkCancellation()
     }
 
     static func transcribe(_ url: URL) async throws -> String {
@@ -92,11 +100,7 @@ final class DictationMicrophone {
     }
 
     isolated deinit {
-        tearDownEngine()
-        try? recording.close()
-        if let fileURL {
-            try? FileManager.default.removeItem(at: fileURL)
-        }
+        deactivate()
     }
 
     // Audio callbacks run off the main actor; keeping this nonisolated avoids a Swift 6 trap.

@@ -100,6 +100,12 @@ private struct MobileDictationView: View {
                     }
                 }
 
+                Section("Text & Dictionary") {
+                    NavigationLink("Transcript cleanup & rules") {
+                        CompanionTextSettingsView(preferences: dictation.textPreferences)
+                    }
+                }
+
                 Section("Keyboard setup for other apps") {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Add the keyboard").font(.headline)

@@ -15,7 +15,6 @@ struct InsertionTarget {
     struct DeliveryOptions: Sendable {
         var restoreClipboard = false
         var restoreDelayMs = 500
-        var allowPasteboardReadPrompt = false
     }
 
     private static let messagingTimeout: Float = 0.5
@@ -33,6 +32,7 @@ struct InsertionTarget {
     @MainActor private static var pendingRestoreTask: Task<Void, Never>?
     @MainActor private static var pendingRestore: (snapshot: ClipboardSnapshot, expectedChangeCount: Int)?
     @MainActor private static var pendingRestorePasteboardName: NSPasteboard.Name?
+    @MainActor private static var lastSelfRestore: (pasteboardName: NSPasteboard.Name, fromChangeCount: Int, toChangeCount: Int)?
 
     let pid: pid_t
     let window: AXUIElement?
@@ -48,13 +48,16 @@ struct InsertionTarget {
         let root = AXUIElementCreateApplication(pid)
         _ = AXUIElementSetMessagingTimeout(root, messagingTimeout)
 
+        let livePIDs = Set(NSWorkspace.shared.runningApplications.map(\.processIdentifier))
+        axConfiguredPIDs.formIntersection(livePIDs)
         var field = readElement(root, kAXFocusedUIElementAttribute)
         if field == nil, !axConfiguredPIDs.contains(pid) {
-            axConfiguredPIDs.insert(pid)
-            _ = AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+            let manual = AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+            var enhanced: AXError = .success
             if let bundleID = app.bundleIdentifier, chromiumBundleIDs.contains(bundleID) {
-                _ = AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+                enhanced = AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
             }
+            if isAXSetupComplete(manual), isAXSetupComplete(enhanced) { axConfiguredPIDs.insert(pid) }
             field = readElement(root, kAXFocusedUIElementAttribute)
         }
         if let field {
@@ -71,11 +74,7 @@ struct InsertionTarget {
         return Self(pid: pid, window: window, field: field, kind: kind, clipboardChangeCount: NSPasteboard.general.changeCount)
     }
 
-    func insert(_ text: String) -> Outcome {
-        insert(text, options: DeliveryOptions(), pasteboard: .general)
-    }
-
-    func insert(_ text: String, options: DeliveryOptions, pasteboard: NSPasteboard = .general) -> Outcome {
+    func insert(_ text: String, options: DeliveryOptions) -> Outcome {
         guard isStillFocused else { return .focusChanged }
         if case .pasteOnly(true) = kind, text.contains("\n") || text.contains("\r") {
             return .manualCopy
@@ -92,22 +91,37 @@ struct InsertionTarget {
             }
         }
 
-        let clipboard: NSPasteboard = pasteboard
         guard let source = CGEventSource(stateID: .privateState),
               let pasteKey = Self.pasteKeyCode(),
               let down = CGEvent(keyboardEventSource: source, virtualKey: pasteKey, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: pasteKey, keyDown: false) else { return .manualCopy }
         guard isStillFocused else { return .focusChanged }
-        if clipboard === NSPasteboard.general {
-            guard clipboard.changeCount == clipboardChangeCount else { return .clipboardChanged }
-        }
+        guard Self.isClipboardUnchanged(
+            initialChangeCount: clipboardChangeCount,
+            currentChangeCount: NSPasteboard.general.changeCount
+        ) else { return .clipboardChanged }
 
-        return Self.deliverViaPasteboard(text, options: options, pasteboard: clipboard, isDestinationFocused: { isStillFocused }) {
+        return Self.deliverViaPasteboard(text, options: options, pasteboard: .general, isDestinationFocused: { isStillFocused }) {
             down.flags = .maskCommand
             up.flags = .maskCommand
             down.postToPid(pid)
             up.postToPid(pid)
         }
+    }
+
+    static func isClipboardUnchanged(
+        initialChangeCount: Int,
+        currentChangeCount: Int,
+        pasteboardName: NSPasteboard.Name = .general
+    ) -> Bool {
+        if currentChangeCount == initialChangeCount { return true }
+        guard let restore = lastSelfRestore,
+              restore.pasteboardName == pasteboardName,
+              restore.fromChangeCount == initialChangeCount,
+              restore.toChangeCount == currentChangeCount else {
+            return false
+        }
+        return true
     }
 
     static func deliverViaPasteboard(
@@ -125,6 +139,7 @@ struct InsertionTarget {
         let previousPasteboardName = pendingRestorePasteboardName
         pendingRestore = nil
         pendingRestorePasteboardName = nil
+        if lastSelfRestore?.pasteboardName == clipboard.name { lastSelfRestore = nil }
 
         let capturedSnapshot: ClipboardSnapshot? = if !options.restoreClipboard {
             nil
@@ -132,10 +147,7 @@ struct InsertionTarget {
                   previousPasteboardName == clipboard.name,
                   clipboard.changeCount == previousPending.expectedChangeCount {
             previousPending.snapshot
-        } else if case let .captured(snapshot) = ClipboardRestore.captureIfSafe(
-            from: clipboard,
-            allowPrompt: options.allowPasteboardReadPrompt
-        ) {
+        } else if case let .captured(snapshot) = ClipboardRestore.captureIfSafe(from: clipboard) {
             snapshot
         } else {
             nil
@@ -146,7 +158,9 @@ struct InsertionTarget {
         guard clipboard.changeCount == count else { return .clipboardChanged }
         guard wroteString else {
             if let capturedSnapshot {
-                ClipboardRestore.restore(capturedSnapshot, to: clipboard, expectedChangeCount: count)
+                if ClipboardRestore.restore(capturedSnapshot, to: clipboard, expectedChangeCount: count) {
+                    lastSelfRestore = (pasteboardName: clipboard.name, fromChangeCount: count, toChangeCount: clipboard.changeCount)
+                }
             }
             return .manualCopy
         }
@@ -167,7 +181,9 @@ struct InsertionTarget {
                     do { try await Task.sleep(for: .milliseconds(delayMs)) } catch { return }
                 }
                 guard !Task.isCancelled else { return }
-                ClipboardRestore.restore(capturedSnapshot, to: clipboard, expectedChangeCount: count)
+                if ClipboardRestore.restore(capturedSnapshot, to: clipboard, expectedChangeCount: count) {
+                    lastSelfRestore = (pasteboardName: clipboard.name, fromChangeCount: count, toChangeCount: clipboard.changeCount)
+                }
                 if pendingRestore?.expectedChangeCount == count, pendingRestorePasteboardName == clipboard.name {
                     pendingRestore = nil
                     pendingRestorePasteboardName = nil
@@ -179,26 +195,33 @@ struct InsertionTarget {
     }
 
     private static func pasteKeyCode() -> CGKeyCode? {
-        guard let inputSource = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
-              let property = TISGetInputSourceProperty(inputSource, kTISPropertyUnicodeKeyLayoutData) else { return nil }
-        let data = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue()
+        guard let inputSource = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue() else { return nil }
         return withExtendedLifetime(inputSource) {
-            guard let bytes = CFDataGetBytePtr(data) else { return nil }
-            let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
-            for key in UInt16(0)..<128 {
-                var deadKeyState: UInt32 = 0
-                var length = 0
-                var character: UniChar = 0
-                let result = UCKeyTranslate(
-                    layout, key, UInt16(kUCKeyActionDown), UInt32(cmdKey >> 8), UInt32(LMGetKbdType()),
-                    UInt32(kUCKeyTranslateNoDeadKeysMask), &deadKeyState, 1, &length, &character
-                )
-                if result == noErr, length == 1, character == UInt8(ascii: "v") || character == UInt8(ascii: "V") {
-                    return key
+            guard let property = TISGetInputSourceProperty(inputSource, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+            let data = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue()
+            return withExtendedLifetime(data) {
+                guard CFDataGetLength(data) >= MemoryLayout<UCKeyboardLayout>.size,
+                      let bytes = CFDataGetBytePtr(data) else { return nil }
+                let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
+                for key in UInt16(0)..<128 {
+                    var deadKeyState: UInt32 = 0
+                    var length = 0
+                    var character: UniChar = 0
+                    let result = UCKeyTranslate(
+                        layout, key, UInt16(kUCKeyActionDown), UInt32(cmdKey >> 8), UInt32(LMGetKbdType()),
+                        UInt32(kUCKeyTranslateNoDeadKeysMask), &deadKeyState, 1, &length, &character
+                    )
+                    if result == noErr, length == 1, character == UInt8(ascii: "v") || character == UInt8(ascii: "V") {
+                        return key
+                    }
                 }
+                return nil
             }
-            return nil
         }
+    }
+
+    private static func isAXSetupComplete(_ status: AXError) -> Bool {
+        status == .success || status == .attributeUnsupported || status == .notImplemented
     }
 
     private var isStillFocused: Bool {
@@ -227,7 +250,7 @@ struct InsertionTarget {
         if (read(field, kAXSubroleAttribute) as? String) == kAXSearchFieldSubrole {
             return true
         }
-        if role == "AXWebArea" || role == "AXGroup" {
+        if role == "AXWebArea" || role == kAXGroupRole {
             return isEditable(field)
         }
         return false

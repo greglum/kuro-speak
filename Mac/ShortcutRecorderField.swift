@@ -34,7 +34,7 @@ private final class ShortcutRecorderModel {
 
 @MainActor
 struct ShortcutRecorderField: View {
-    @Binding var shortcut: DictationShortcut
+    let shortcut: DictationShortcut
     var onChange: @MainActor (DictationShortcut) -> String?
 
     @State private var recorder = ShortcutRecorderModel()
@@ -62,19 +62,18 @@ struct ShortcutRecorderField: View {
                     if recorder.isRecording {
                         recorder.stop()
                     } else {
-                        let binding = $shortcut
                         let change = onChange
                         let model = recorder
                         recorder.start { [weak model] event in
                             guard let model else { return }
-                            Self.handleKeyDown(event, model: model, binding: binding, onChange: change)
+                            Self.handleKeyDown(event, model: model, onChange: change)
                         }
                     }
                 }
 
                 Button("Reset") {
                     recorder.stop()
-                    Self.apply(.defaultShortcut, model: recorder, binding: $shortcut, onChange: onChange)
+                    Self.apply(.defaultShortcut, model: recorder, onChange: onChange)
                 }
                 .disabled(shortcut == .defaultShortcut && !recorder.isRecording && recorder.errorMessage == nil)
             }
@@ -91,7 +90,6 @@ struct ShortcutRecorderField: View {
     private static func handleKeyDown(
         _ event: NSEvent,
         model: ShortcutRecorderModel,
-        binding: Binding<DictationShortcut>,
         onChange: @MainActor (DictationShortcut) -> String?
     ) {
         let keyCode = UInt32(event.keyCode)
@@ -107,20 +105,14 @@ struct ShortcutRecorderField: View {
             return
         }
         model.stop()
-        apply(candidate, model: model, binding: binding, onChange: onChange)
+        apply(candidate, model: model, onChange: onChange)
     }
 
     private static func apply(
         _ candidate: DictationShortcut,
         model: ShortcutRecorderModel,
-        binding: Binding<DictationShortcut>,
         onChange: @MainActor (DictationShortcut) -> String?
     ) {
-        if let error = onChange(candidate) {
-            model.errorMessage = error
-        } else {
-            model.errorMessage = nil
-            binding.wrappedValue = candidate
-        }
+        model.errorMessage = onChange(candidate)
     }
 }

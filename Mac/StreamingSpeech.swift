@@ -3,11 +3,6 @@ import Foundation
 import CoreMedia
 import Speech
 
-// Producers transfer each buffer without mutating or reusing its storage afterward.
-struct StreamingPCMChunk: @unchecked Sendable {
-    let buffer: AVAudioPCMBuffer
-}
-
 struct StreamingConfig: Sendable {
     var locale: Locale
     var contextualStrings: [String] = []
@@ -19,6 +14,8 @@ final class StreamingSpeechSession {
     private static let options = SpeechAnalyzer.Options(priority: .userInitiated, modelRetention: .lingering)
 
     isolated deinit { task?.cancel() }
+
+    func requestCancel() { task?.cancel() }
 
     static func prewarm(locale: Locale) async {
         guard !Task.isCancelled else { return }
@@ -41,7 +38,7 @@ final class StreamingSpeechSession {
     func run(
         config: StreamingConfig,
         inputFormat: AVAudioFormat,
-        chunks: AsyncStream<StreamingPCMChunk>,
+        chunks: AsyncStream<CapturedAudioBuffer>,
         onVolatile: (@MainActor (String) -> Void)? = nil,
         onFailure: (@MainActor (Error) -> Void)? = nil
     ) -> (finish: @MainActor () async throws -> String, cancel: @MainActor () async -> Void) {
@@ -70,6 +67,7 @@ final class StreamingSpeechSession {
                 }
             },
             cancel: {
+                stopContinuation.finish()
                 task.cancel()
                 _ = await task.result
             }
@@ -79,7 +77,7 @@ final class StreamingSpeechSession {
     private static func transcribe(
         config: StreamingConfig,
         inputFormat: AVAudioFormat,
-        chunks: AsyncStream<StreamingPCMChunk>,
+        chunks: AsyncStream<CapturedAudioBuffer>,
         stop: AsyncStream<Void>,
         onVolatile: (@MainActor (String) -> Void)?
     ) async throws -> String {

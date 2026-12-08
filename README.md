@@ -33,7 +33,7 @@ Both commands generate the Xcode project, build the Mac app and the iOS app with
 
 Generate the project with `xcodegen generate --spec project.yml`. For a different Apple team, use unique bundle IDs and the same App Group for `PromptDictationMobile` and `PromptDictationKeyboard` in `project.yml` and `Shared/KeyboardSession.swift`. Provision both targets for that group, sign them with your development team, and run the mobile scheme on a connected iPhone.
 
-In **Settings > General > Keyboard > Keyboards**, add **Kuro Speak** and turn on **Allow Full Access** for local sharing with the companion. In the app, tap **Start Keyboard Session**. Switch to the Kuro Speak keyboard in a text field to dictate and insert. The companion holds the mic until you end the session or it expires.
+In **Settings > General > Keyboard > Keyboards**, add **Kuro Speak** and turn on **Allow Full Access** for local sharing with the companion. In the app, tap **Start Keyboard Session**. Switch to the Kuro Speak keyboard in a text field to dictate and insert. The companion holds the mic until you end the session or it expires. Use **Text & Dictionary** in the companion app to configure local filler removal, capitalization, and custom rules.
 
 ## Manual smoke checks
 

@@ -150,6 +150,8 @@ final class DictationHotKey {
     private let onRelease: (@MainActor () -> Void)?
     private let onEscape: (@MainActor () -> Void)?
 
+    var isRegistered: Bool { registration != nil }
+
     init(
         shortcut: DictationShortcut = .defaultShortcut,
         onPress: @escaping @MainActor () -> Void,
@@ -204,10 +206,6 @@ final class DictationHotKey {
             throw ShortcutUnavailable(message: "Could not register \(shortcut.displayString).")
         }
         registration = registered
-    }
-
-    convenience init(onPress: @escaping @MainActor () -> Void) throws {
-        try self.init(shortcut: .defaultShortcut, onPress: onPress, onRelease: nil, onEscape: nil)
     }
 
     func updateShortcut(_ newShortcut: DictationShortcut) throws {

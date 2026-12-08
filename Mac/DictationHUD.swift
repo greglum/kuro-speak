@@ -25,6 +25,14 @@ final class DictationHUDState {
             case .error: 7
             }
         }
+
+        var usesExpandedWidth: Bool {
+            switch self {
+            case .recording(_, _, _, let preview, let show, _): show && !preview.isEmpty
+            case .recovery: true
+            default: false
+            }
+        }
     }
 
     var phase: Phase = .hidden
@@ -196,7 +204,7 @@ private struct DictationHUDView: View {
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: KuroDesign.pill, style: .continuous) }
 
     var body: some View {
-        let maxWidth = [3, 6].contains(state.phase.caseKey) ? KuroDesign.hudExpandedMaxWidth : KuroDesign.hudMaxWidth
+        let maxWidth = state.phase.usesExpandedWidth ? KuroDesign.hudExpandedMaxWidth : KuroDesign.hudMaxWidth
         ClampedWidth(min: KuroDesign.hudMinWidth, max: maxWidth) {
             ZStack { content.id(state.phase.caseKey).transition(.opacity) }
                 .padding(.horizontal, KuroDesign.lg)
@@ -244,7 +252,7 @@ private struct DictationHUDView: View {
                 .font(.system(.callout, design: .monospaced).weight(.medium)).monospacedDigit()
                 .foregroundStyle(warning ? KuroDesign.warningTint : KuroDesign.primaryText)
                 .accessibilityLabel("Recording time").accessibilityValue("\(spoken(elapsed)) of \(spoken(limit))")
-            LevelMeter(level: sanitizedLevel(level), reduceMotion: reduceMotion)
+            LevelMeter(level: level, reduceMotion: reduceMotion)
             Spacer(minLength: KuroDesign.xs)
             action("Finish", "stop.fill", prominent: true, hint: "Stops recording and transcribes it.") { state.onStop?() }
             action("Cancel", "xmark", badge: escape ? "esc" : nil,
@@ -303,10 +311,6 @@ private struct DictationHUDView: View {
     private func secondaryLines(_ text: String, label: String) -> some View {
         Text(text).font(.callout).foregroundStyle(KuroDesign.secondaryText).lineLimit(2)
             .accessibilityLabel(label).accessibilityValue(text)
-    }
-
-    private func sanitizedLevel(_ level: Float) -> Float {
-        level.isFinite ? min(max(level, 0), 1) : 0
     }
 
     private func symbol(_ name: String, _ tint: Color) -> some View {
