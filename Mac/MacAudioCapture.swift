@@ -13,6 +13,7 @@ final class MacAudioCapture {
     struct CaptureSession {
         let format: AVAudioFormat
         let buffers: AsyncStream<CapturedAudioBuffer>
+        let preferredInputUnavailable: Bool
     }
 
     private var engine: AVAudioEngine?
@@ -42,18 +43,24 @@ final class MacAudioCapture {
         let id = UUID()
         let input = engine.inputNode
 
-        if let preferredDeviceUID,
-           var deviceID = AudioInputDevices.audioDeviceID(forUID: preferredDeviceUID),
-           let audioUnit = input.audioUnit {
-            _ = AudioUnitSetProperty(
-                audioUnit,
-                kAudioOutputUnitProperty_CurrentDevice,
-                kAudioUnitScope_Global,
-                0,
-                &deviceID,
-                UInt32(MemoryLayout<AudioDeviceID>.size)
-            )
+        var deviceID: AudioDeviceID?
+        var bindStatus: OSStatus?
+        if let preferredDeviceUID, var resolved = AudioInputDevices.audioDeviceID(forUID: preferredDeviceUID) {
+            deviceID = resolved
+            if let audioUnit = input.audioUnit {
+                bindStatus = AudioUnitSetProperty(
+                    audioUnit,
+                    kAudioOutputUnitProperty_CurrentDevice,
+                    kAudioUnitScope_Global,
+                    0,
+                    &resolved,
+                    UInt32(MemoryLayout<AudioDeviceID>.size)
+                )
+            }
         }
+        let inputUnavailable = AudioInputDevices.preferredInputUnavailable(
+            uid: preferredDeviceUID, deviceID: deviceID, bindStatus: bindStatus
+        )
 
         let inputFormat = input.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
@@ -83,7 +90,7 @@ final class MacAudioCapture {
             self.engine = engine
             self.engineID = id
             self.sink = sessionSink
-            return CaptureSession(format: inputFormat, buffers: stream)
+            return CaptureSession(format: inputFormat, buffers: stream, preferredInputUnavailable: inputUnavailable)
         } catch {
             removeConfigurationObserver()
             input.removeTap(onBus: 0)

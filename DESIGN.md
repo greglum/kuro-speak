@@ -11,7 +11,7 @@ Kuro Speak 1.0 is a quiet menu bar utility for macOS 26 Tahoe. Start dictation f
 
 ## HUD states and feedback
 
-The seven phases are `hidden`, `preparing`, `recording`, `transcribing`, `delivered`, `recovery`, and `error`. Preparing and transcribing show short status text, progress, and Cancel. Recording shows an elapsed time and limit, input level, Finish, and Cancel. The meter updates about 15 Hz on a 66 ms timer. Optional live preview combines committed speech with the latest volatile result, so words can change while you speak. The warning tint marks the final 15 seconds of the three-minute recording limit.
+The seven phases are `hidden`, `preparing`, `recording`, `transcribing`, `delivered`, `recovery`, and `error`. Preparing and transcribing show short status text, progress, and Cancel. Recording shows an elapsed time and limit, input level, Finish, and Cancel. If the saved microphone cannot be used, it also shows that the system default input is recording, and VoiceOver hears this after recording stops. The meter updates about 15 Hz on a 66 ms timer. Optional live preview combines committed speech with the latest volatile result, so words can change while you speak. The warning tint marks the final 15 seconds of the three-minute recording limit.
 
 Delivered and error messages hide after 1.6 s and 4 s, respectively. Recovery displays the pending transcript with Retry, Dismiss, and Copy. The controller expires it after 45 s. Meter and timer ticks preserve the HUD's state identity, so they do not trigger a crossfade.
 

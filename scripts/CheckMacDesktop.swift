@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import CoreAudio
 import Foundation
 import SwiftUI
 import Synchronization
@@ -24,6 +25,7 @@ private final class PasteboardReadProbe: NSObject, NSPasteboardItemDataProvider 
     static func main() async throws {
         _ = NSApplication.shared
         try checkSettings()
+        try checkInputFallback()
         try checkHistory()
         try checkShortcuts()
         try checkRewrite()
@@ -397,6 +399,17 @@ private final class PasteboardReadProbe: NSObject, NSPasteboardItemDataProvider 
         }
     }
 
+    private static func checkInputFallback() throws {
+        let cases: [(String?, AudioDeviceID?, OSStatus?, Bool)] = [
+            (nil, nil, nil, false), ("", nil, nil, false), ("mic", 42, noErr, false),
+            ("gone", nil, nil, true), ("mic", 42, nil, true), ("mic", 42, -50, true),
+        ]
+        for (uid, device, status, expected) in cases {
+            let actual = AudioInputDevices.preferredInputUnavailable(uid: uid, deviceID: device, bindStatus: status)
+            try require(actual == expected, "Fallback notice for uid \(uid ?? "nil") status \(status.map(String.init) ?? "nil") should be \(expected)")
+        }
+    }
+
     private static func checkHUD() async throws {
         var controller: DictationHUDController? = DictationHUDController(
             deliveredAutoHide: .milliseconds(20), errorAutoHide: .milliseconds(20)
@@ -406,6 +419,12 @@ private final class PasteboardReadProbe: NSObject, NSPasteboardItemDataProvider 
             controller?.update(.recording(elapsedSeconds: 1, limitSeconds: 10, level: level,
                                           livePreview: "", showLivePreview: false, escapeCancelAvailable: false))
         }
+        let noticePhase = DictationHUDState.Phase.recording(
+            elapsedSeconds: 1, limitSeconds: 10, level: 0, livePreview: "", showLivePreview: false,
+            escapeCancelAvailable: false, inputNotice: MacDictationSession.fallbackInputNotice
+        )
+        try require(noticePhase.usesExpandedWidth, "Default-microphone notice should widen the HUD")
+        controller?.update(noticePhase)
 
         controller?.update(.delivered(message: "Delivered"))
         try require(controller?.isVisible == true, "Delivered HUD should be visible immediately")

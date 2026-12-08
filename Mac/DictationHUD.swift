@@ -7,7 +7,7 @@ final class DictationHUDState {
     enum Phase: Equatable {
         case hidden
         case preparing(message: String)
-        case recording(elapsedSeconds: Int, limitSeconds: Int, level: Float, livePreview: String, showLivePreview: Bool, escapeCancelAvailable: Bool)
+        case recording(elapsedSeconds: Int, limitSeconds: Int, level: Float, livePreview: String, showLivePreview: Bool, escapeCancelAvailable: Bool, inputNotice: String? = nil)
         case transcribing(message: String)
         case delivered(message: String)
         case recovery(status: String, preview: String)
@@ -18,7 +18,7 @@ final class DictationHUDState {
             switch self {
             case .hidden: 0
             case .preparing: 1
-            case .recording(_, _, _, let preview, let show, _): show && !preview.isEmpty ? 3 : 2
+            case .recording(_, _, _, let preview, let show, _, _): show && !preview.isEmpty ? 3 : 2
             case .transcribing: 4
             case .delivered: 5
             case .recovery: 6
@@ -28,7 +28,7 @@ final class DictationHUDState {
 
         var usesExpandedWidth: Bool {
             switch self {
-            case .recording(_, _, _, let preview, let show, _): show && !preview.isEmpty
+            case .recording(_, _, _, let preview, let show, _, let notice): (show && !preview.isEmpty) || notice != nil
             case .recovery: true
             default: false
             }
@@ -228,8 +228,15 @@ private struct DictationHUDView: View {
         case .hidden: EmptyView()
         case .preparing(let message), .transcribing(let message):
             compact(message, cancellable: true) { ProgressView().controlSize(.small) }
-        case let .recording(elapsed, limit, level, preview, showPreview, escape):
+        case let .recording(elapsed, limit, level, preview, showPreview, escape, notice):
             VStack(alignment: .leading, spacing: KuroDesign.sm) {
+                if let notice {
+                    HStack(spacing: KuroDesign.sm) {
+                        symbol("exclamationmark.triangle.fill", KuroDesign.warningTint)
+                        Text(notice).font(.caption).lineLimit(2)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
                 if showPreview && !preview.isEmpty {
                     secondaryLines(preview, label: "Live preview").truncationMode(.head)
                 }

@@ -25,6 +25,10 @@ final class MacDictationSession {
     private var previousSpeechCleanup: Task<Void, Never>?
     private var cleanupToken: UUID?
 
+    static let fallbackInputNotice = "Saved microphone unavailable. Using system default."
+    /// Set at capture start and kept until the next start, so the post-capture announcement can read it.
+    private(set) var inputNotice: String?
+
     var onAudioInterruption: (@MainActor () -> Void)? {
         get { audioCapture.onInterruption }
         set { audioCapture.onInterruption = newValue }
@@ -116,7 +120,9 @@ final class MacDictationSession {
         locale: Locale, preferredDeviceUID: String?, contextualStrings: [String],
         onVolatile: (@MainActor (String) -> Void)?, onFailure: (@MainActor (Error) -> Void)?
     ) throws {
+        inputNotice = nil
         let capture = try audioCapture.start(preferredDeviceUID: preferredDeviceUID)
+        inputNotice = capture.preferredInputUnavailable ? Self.fallbackInputNotice : nil
         let session = StreamingSpeechSession()
         speechSession = session
         let handles = session.run(

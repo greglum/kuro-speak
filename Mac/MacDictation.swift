@@ -279,7 +279,7 @@ final class MacDictation {
             phase = .recording(id)
             active.startedAt = .now
             active.escapeOn = hotKey?.setEscapeCancelEnabled(true) ?? false
-            status = "Recording"
+            status = session.inputNotice ?? "Recording"
             pushHUD()
             tasks[.hud] = Task { [weak self] in
                 while !Task.isCancelled {
@@ -316,7 +316,7 @@ final class MacDictation {
         status = "Transcribing…"
         hud.update(.transcribing(message: status))
         if atLimit, src == .shortcut { NSSound.beep() }
-        announce(atLimit ? "Recording stopped at 3-minute limit." : status)
+        announce((atLimit ? "Recording stopped at 3-minute limit." : status) + (session.inputNotice.map { " " + $0 } ?? ""))
         tasks[.process] = Task { await deliver(fn, src, id) }
     }
 
@@ -360,7 +360,8 @@ final class MacDictation {
         let elapsed = active.startedAt.map { Int($0.duration(to: .now).components.seconds) } ?? 0
         hud.update(.recording(
             elapsedSeconds: max(0, elapsed), limitSeconds: 180, level: session.currentLevel,
-            livePreview: active.livePreviewText, showLivePreview: settings.showLivePreviewInHUD, escapeCancelAvailable: active.escapeOn
+            livePreview: active.livePreviewText, showLivePreview: settings.showLivePreviewInHUD, escapeCancelAvailable: active.escapeOn,
+            inputNotice: session.inputNotice
         ))
     }
     private func cancelTasks(_ keys: TaskKey...) { for key in keys { tasks.removeValue(forKey: key)?.cancel() } }
