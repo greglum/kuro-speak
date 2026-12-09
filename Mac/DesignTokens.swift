@@ -34,7 +34,7 @@ enum KuroDesign {
 
     static let primaryTint = Color.shelfwake.primary
     static let focusRing = Color.shelfwake.ring
-    /// Calm crimson/coral for the live recording state.
+    /// Dedicated recording LED tint for the live mic dot and level meter.
     static let recordingTint = adaptive(light: 0xE5484D, dark: 0xEC6467, contrastLight: 0xB4232A, contrastDark: 0xFF8A8C)
     /// Amber for time running out and recoverable problems.
     static let warningTint = Color.shelfwake.warning

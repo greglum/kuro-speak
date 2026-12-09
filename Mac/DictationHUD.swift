@@ -261,7 +261,7 @@ private struct DictationHUDView: View {
                 .accessibilityLabel("Recording time").accessibilityValue("\(spoken(elapsed)) of \(spoken(limit))")
             LevelMeter(level: level, reduceMotion: reduceMotion)
             Spacer(minLength: KuroDesign.xs)
-            action("Finish", "stop.fill", prominent: true, hint: "Stops recording and transcribes it.") { state.onStop?() }
+            action("Finish", "stop.fill", prominent: true, tint: KuroDesign.errorTint, hint: "Stops recording and transcribes it.") { state.onStop?() }
             action("Cancel", "xmark", badge: escape ? "esc" : nil,
                    hint: escape ? "Discards the recording. You can also press Escape." : "Discards the recording.") {
                 state.onCancel?()

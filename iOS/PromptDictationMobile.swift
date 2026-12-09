@@ -19,12 +19,27 @@ private struct MobileDictationView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
 
+    private func recordingButton(
+        _ title: LocalizedStringKey,
+        systemImage: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .foregroundStyle(Color.shelfwake.primaryForeground)
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+    }
+
     @ViewBuilder private var transcriptActions: some View {
         if let transcript = dictation.transcript {
             if scenePhase == .active {
                 Text(transcript)
                 Button("Copy Transcript") { dictation.copy() }
                 Button("Discard Transcript", role: .destructive) { dictation.discard() }
+                    .buttonStyle(.bordered)
             } else {
                 Text("Transcript hidden while inactive.")
                     .foregroundStyle(.secondary)
@@ -48,22 +63,22 @@ private struct MobileDictationView: View {
                     if dictation.isStarting {
                         ProgressView("Preparing dictation…")
                         Button("Cancel", role: .destructive) { dictation.end() }
+                            .buttonStyle(.bordered)
                     } else if dictation.isActive {
                         Label("Microphone active", systemImage: "mic.fill")
                             .font(.headline)
                             .foregroundStyle(Color.shelfwake.success)
                         Text("Dictate here or switch to the Kuro Speak keyboard in another app. The microphone stays on while this session is active.")
-                        Button("End Keyboard Session", role: .destructive) { dictation.end(preserveTranscript: true) }
-                    } else {
-                        Button("Start Keyboard Session", systemImage: "mic") {
+                            .foregroundStyle(.secondary)
+                    } else if dictation.canStartSession {
+                        recordingButton("Start Keyboard Session", systemImage: "mic") {
                             dictation.beginEnabling()
                         }
-                        .fontWeight(.bold)
-                        .foregroundStyle(dictation.canStartSession ? .primary : .secondary)
-                        .disabled(!dictation.canStartSession)
-                        Text(dictation.hasPendingRecovery
-                            ? "Finish, copy, or discard the recovered transcript below before starting a new session."
-                            : "Dictate here or use the Kuro Speak keyboard in another app.")
+                        Text("Dictate here or use the Kuro Speak keyboard in another app.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Finish, copy, or discard the recovered transcript before starting a new session.")
+                            .foregroundStyle(.secondary)
                     }
 
                     if let message = dictation.message {
@@ -71,34 +86,44 @@ private struct MobileDictationView: View {
                     }
                 }
 
-                if dictation.isActive {
+                if dictation.isActive, dictation.phase != .result, dictation.phase != .recovery {
                     Section("Dictate here") {
                         switch dictation.phase {
                         case .ready, .failed:
-                            Button("Start Recording", systemImage: "mic") { dictation.start() }
-                                .fontWeight(.bold)
+                            recordingButton("Start Recording", systemImage: "mic") { dictation.start() }
                         case .recording:
-                            Button("Finish Recording", systemImage: "stop.circle") { dictation.stop() }
-                                .fontWeight(.bold)
+                            recordingButton("Finish Recording", systemImage: "stop.circle") { dictation.stop() }
                             Button("Cancel Recording", role: .destructive) { dictation.cancelRecording() }
+                                .buttonStyle(.bordered)
                         case .processing:
                             ProgressView("Transcribing…")
                             Button("Cancel Transcription", role: .destructive) { dictation.cancelTranscription() }
-                        case .result, .recovery:
-                            transcriptActions
+                                .buttonStyle(.bordered)
                         case .delivering:
                             ProgressView("Finishing keyboard insertion…")
+                        case .result, .recovery:
+                            EmptyView()
                         }
                     }
                 }
 
-                if dictation.hasPendingRecovery {
-                    Section("Recovered transcript") {
+                if dictation.transcript != nil || dictation.isFinishingTranscription {
+                    Section(dictation.isActive && dictation.phase == .result ? "Transcript" : "Recovered transcript") {
                         if dictation.isFinishingTranscription {
                             ProgressView("Finishing transcription…")
                             Button("Cancel", role: .destructive) { dictation.cancelTranscription() }
+                                .buttonStyle(.bordered)
                         }
                         transcriptActions
+                    }
+                }
+
+                if dictation.isActive {
+                    Section {
+                        Button("End Keyboard Session", role: .destructive) {
+                            dictation.end(preserveTranscript: true)
+                        }
+                        .buttonStyle(.bordered)
                     }
                 }
 

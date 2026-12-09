@@ -1,6 +1,8 @@
 # Kuro Speak Desktop design
 
-Kuro Speak 1.0 is a quiet menu bar utility for macOS 26 Tahoe. Start dictation from the editor and keep typing focus there. The menu bar is the entry point. A small floating pill shows what is happening and offers the next action. Settings and the Setup Guide open in their own windows.
+Kuro Speak turns speech into text on your device, with a macOS menu bar HUD that keeps your editor focused and an iOS companion keyboard for dictating in other apps.
+
+A small floating pill shows what is happening and offers the next action. Settings and the Setup Guide open in their own windows.
 
 ## Where each task lives
 
@@ -17,7 +19,7 @@ Delivered and error messages hide after 1.6 s and 4 s, respectively. Recovery di
 
 ## Tokens and system preferences
 
-`KuroDesign` in `Mac/DesignTokens.swift` defines spacing in points (`xs` 4, `sm` 8, `md` 12, `lg` 16, `xl` 24) and corner radii (`pill` 22, `card` 14, `control` 8). HUD text and the hairline border use the system label, secondary label, and separator colors. Semantic status and tint colors (`primaryTint`, `focusRing`, `warningTint`, `successTint`, `errorTint`) come from `Color.shelfwake` (the `Shelfwake` Swift package, Oceanic palette), and Settings, Setup Guide, and the iOS companion apply `.shelfwakeTint()` while keeping native macOS 26 / iOS 26 `MenuBarExtra`, `Form`, toolbars, sheets, and system Liquid Glass chrome untouched. Accent colors resolve against the current light, dark, or higher contrast appearance.
+`KuroDesign` in `Mac/DesignTokens.swift` defines spacing in points (`xs` 4, `sm` 8, `md` 12, `lg` 16, `xl` 24) and corner radii (`pill` 22, `card` 14, `control` 8). HUD text and borders use system colors. Status and focus colors come from Shelfwake Oceanic. Settings, Setup Guide, and the iOS companion use `.shelfwakeTint()` with native forms, navigation, and Liquid Glass. Shelfwake colors adapt to light, dark, and Increase Contrast.
 
 | Token | Light | Dark | High contrast light | High contrast dark |
 | --- | --- | --- | --- | --- |
@@ -29,6 +31,8 @@ Delivered and error messages hide after 1.6 s and 4 s, respectively. Recovery di
 
 The darker light warning tint targets WCAG AA text contrast on translucent light surfaces. Check the timer against the rendered background when changing the tint or material.
 
+- **Recording LED.** `recordingTint` is a Shelfwake exception for the HUD's live mic dot and level meter. The familiar red signal shows the mic is recording. The Finish button and errors use Shelfwake's danger color.
+- **iOS companion.** The native form gives the current session or recording action one prominent Oceanic button. Cancel and End Keyboard Session stay secondary. Transcript results and recovery have their own section.
 - **Material.** The HUD uses regular `.glassEffect` on a rounded pill, with `.glass` and `.glassProminent` buttons. Reduce Transparency switches the HUD to `.windowBackgroundColor` with a one-point hairline and changes the buttons to `.bordered` and `.borderedProminent`.
 - **Motion.** The panel enters in 0.16 s, state crossfades take 0.12 s, and the level meter responds in 0.08 s. Reduce Motion swaps states immediately and uses fixed-height bars whose lit count follows the input level. There is no continuous idle shimmer.
 - **Speech and focus.** VoiceOver status announcements are gated off during recording and active audio capture to keep them out of the microphone. The meter exposes a spoken percent and the timer a spoken duration. Settings and the Setup Guide show Secure Input warnings. The insertion layer checks Secure Input before targeting or delivering text.
