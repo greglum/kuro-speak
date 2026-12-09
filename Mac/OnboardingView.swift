@@ -67,8 +67,11 @@ struct OnboardingView: View {
                     Button("Continue") { step = next }
                         .keyboardShortcut(.defaultAction)
                 } else {
-                    Button("Finish Setup", action: finish)
-                        .buttonStyle(.borderedProminent)
+                    Button(action: finish) {
+                        Text("Finish Setup")
+                            .foregroundStyle(KuroDesign.primaryForeground)
+                    }
+                    .buttonStyle(.borderedProminent)
                 }
             }
         }

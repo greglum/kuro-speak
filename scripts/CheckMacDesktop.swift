@@ -405,9 +405,11 @@ private final class PasteboardReadProbe: NSObject, NSPasteboardItemDataProvider 
         let palette = ShelfwakePalette.oceanic
         let liveTokens: [(String, Color, KeyPath<ShelfwakeModeValues, ShelfwakeRGB>)] = [
             ("primaryTint", KuroDesign.primaryTint, \.primary),
+            ("primaryForeground", KuroDesign.primaryForeground, \.primaryForeground),
             ("successTint", KuroDesign.successTint, \.success),
             ("warningTint", KuroDesign.warningTint, \.warning),
             ("errorTint", KuroDesign.errorTint, \.danger),
+            ("errorForeground", KuroDesign.errorForeground, \.dangerForeground),
         ]
         func sample(_ color: Color, _ name: NSAppearance.Name) throws -> ShelfwakeRGB {
             guard let appearance = NSAppearance(named: name) else {

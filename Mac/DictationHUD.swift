@@ -261,7 +261,7 @@ private struct DictationHUDView: View {
                 .accessibilityLabel("Recording time").accessibilityValue("\(spoken(elapsed)) of \(spoken(limit))")
             LevelMeter(level: level, reduceMotion: reduceMotion)
             Spacer(minLength: KuroDesign.xs)
-            action("Finish", "stop.fill", prominent: true, tint: KuroDesign.errorTint, hint: "Stops recording and transcribes it.") { state.onStop?() }
+            action("Finish", "stop.fill", prominent: true, tint: KuroDesign.errorTint, foreground: KuroDesign.errorForeground, hint: "Stops recording and transcribes it.") { state.onStop?() }
             action("Cancel", "xmark", badge: escape ? "esc" : nil,
                    hint: escape ? "Discards the recording. You can also press Escape." : "Discards the recording.") {
                 state.onCancel?()
@@ -283,7 +283,7 @@ private struct DictationHUDView: View {
                     action("Retry", "arrow.clockwise", hint: "Tries to insert the transcript again.") { retry() }
                 }
                 action("Dismiss", "xmark", hint: "Discards the transcript.") { state.onDiscardRecovery?() }
-                action("Copy", "doc.on.doc", prominent: true, tint: KuroDesign.primaryTint, hint: "Copies the transcript to paste it.") {
+                action("Copy", "doc.on.doc", prominent: true, tint: KuroDesign.primaryTint, foreground: KuroDesign.primaryForeground, hint: "Copies the transcript to paste it.") {
                     state.onCopyRecovery?()
                 }
             }
@@ -303,11 +303,15 @@ private struct DictationHUDView: View {
     }
 
     private func action(_ title: String, _ systemImage: String, prominent: Bool = false,
-                        tint: Color = KuroDesign.recordingTint, badge: String? = nil,
+                        tint: Color = KuroDesign.primaryTint, foreground: Color? = nil, badge: String? = nil,
                         hint: String, perform: @escaping DictationHUDController.Action) -> some View {
         Button(action: perform) {
             HStack(spacing: KuroDesign.xs) {
-                Label(title, systemImage: systemImage)
+                if let foreground {
+                    Label(title, systemImage: systemImage).foregroundStyle(foreground)
+                } else {
+                    Label(title, systemImage: systemImage)
+                }
                 if let badge { Text(badge).font(.caption2.weight(.medium)).foregroundStyle(KuroDesign.secondaryText) }
             }
         }
