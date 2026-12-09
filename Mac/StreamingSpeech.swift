@@ -182,7 +182,7 @@ private enum StreamingError: LocalizedError {
     }
 }
 
-private struct PCMFeed {
+struct PCMFeed {
     let format: AVAudioFormat
     let continuation: AsyncStream<AnalyzerInput>.Continuation
     private var converter: AVAudioConverter?
@@ -196,17 +196,90 @@ private struct PCMFeed {
 
     mutating func append(_ buffer: AVAudioPCMBuffer) throws {
         guard buffer.frameLength > 0 else { return }
-        if buffer.format == format {
+        let input = (format.channelCount == 1 && buffer.format.channelCount > 1)
+            ? (Self.monoDownmix(buffer) ?? buffer)
+            : buffer
+        if input.format == format {
             try flush()
-            yield(buffer, startTime: nil)
+            yield(input, startTime: nil)
             return
         }
-        if converter?.inputFormat != buffer.format {
+        if converter?.inputFormat != input.format {
             try flush()
-            converter = AVAudioConverter(from: buffer.format, to: format)
+            let next = AVAudioConverter(from: input.format, to: format)
+            if input.format.channelCount > format.channelCount {
+                next?.downmix = true
+            }
+            converter = next
         }
         guard let converter else { throw StreamingError.audioConversionFailed }
-        try convert(buffer, using: converter)
+        try convert(input, using: converter)
+    }
+
+    static func monoDownmix(_ source: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        let frameCount = Int(source.frameLength)
+        let channels = Int(source.format.channelCount)
+        guard frameCount > 0 else { return nil }
+        guard channels > 1 else { return source }
+        guard let monoFormat = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: source.format.sampleRate,
+            channels: 1,
+            interleaved: false
+        ),
+        let output = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: source.frameLength),
+        let dst = output.floatChannelData?[0] else {
+            return nil
+        }
+        output.frameLength = source.frameLength
+        let interleaved = source.format.isInterleaved
+        let scale = Double(channels)
+        if let src = source.floatChannelData {
+            mixToMono(src: src, dst: dst, frameCount: frameCount, channels: channels, interleaved: interleaved, scale: scale) {
+                $0.isFinite ? Double($0) : 0
+            }
+        } else if let src = source.int16ChannelData {
+            mixToMono(src: src, dst: dst, frameCount: frameCount, channels: channels, interleaved: interleaved, scale: scale) {
+                Double($0) / 32768.0
+            }
+        } else if let src = source.int32ChannelData {
+            mixToMono(src: src, dst: dst, frameCount: frameCount, channels: channels, interleaved: interleaved, scale: scale) {
+                Double($0) / 2_147_483_648.0
+            }
+        } else {
+            return nil
+        }
+        return output
+    }
+
+    private static func mixToMono<Sample>(
+        src: UnsafePointer<UnsafeMutablePointer<Sample>>,
+        dst: UnsafeMutablePointer<Float>,
+        frameCount: Int,
+        channels: Int,
+        interleaved: Bool,
+        scale: Double,
+        normalize: (Sample) -> Double
+    ) {
+        if interleaved {
+            let samples = src[0]
+            for frame in 0..<frameCount {
+                let base = frame * channels
+                var sum = 0.0
+                for ch in 0..<channels {
+                    sum += normalize(samples[base + ch])
+                }
+                dst[frame] = Float(min(max(sum / scale, -1.0), 1.0))
+            }
+        } else {
+            for frame in 0..<frameCount {
+                var sum = 0.0
+                for ch in 0..<channels {
+                    sum += normalize(src[ch][frame])
+                }
+                dst[frame] = Float(min(max(sum / scale, -1.0), 1.0))
+            }
+        }
     }
 
     mutating func flush() throws {

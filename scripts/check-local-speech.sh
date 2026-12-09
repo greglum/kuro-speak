@@ -125,6 +125,7 @@ xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
     -target arm64-apple-macosx26.0 -swift-version 6 -parse-as-library -warnings-as-errors \
     -I "$shelfwake_mod_dir" \
     "$project_dir/scripts/CheckMacDesktop.swift" \
+    "$project_dir/scripts/CheckMacClipboard.swift" \
     "$project_dir/Mac/MacSettings.swift" \
     "$project_dir/Mac/DictationHistory.swift" \
     "$project_dir/Mac/TranscriptRewriter.swift" \
