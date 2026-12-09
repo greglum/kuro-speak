@@ -1,4 +1,5 @@
 import AVFoundation
+import Shelfwake
 import SwiftUI
 import UIKit
 
@@ -50,6 +51,7 @@ private struct MobileDictationView: View {
                     } else if dictation.isActive {
                         Label("Microphone active", systemImage: "mic.fill")
                             .font(.headline)
+                            .foregroundStyle(Color.shelfwake.success)
                         Text("Dictate here or switch to the Kuro Speak keyboard in another app. The microphone stays on while this session is active.")
                         Button("End Keyboard Session", role: .destructive) { dictation.end(preserveTranscript: true) }
                     } else {
@@ -140,6 +142,7 @@ private struct MobileDictationView: View {
                 if let message { announce(message) }
             }
         }
+        .shelfwakeTint()
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification).receive(on: DispatchQueue.main)) { event in
             guard event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ==
                 AVAudioSession.InterruptionType.began.rawValue else { return }

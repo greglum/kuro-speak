@@ -60,7 +60,9 @@ check_tap_isolation() {
     ' "$1"
 }
 
-xcrun swiftc -swift-version 6 -emit-sil "$project_dir/Shared/LocalDictation.swift" > "$scratch/local.sil"
+xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
+    -target arm64-apple-macosx26.0 -swift-version 6 -emit-sil \
+    "$project_dir/Shared/LocalDictation.swift" > "$scratch/local.sil"
 check_tap_isolation "$scratch/local.sil" "// closure #1 in DictationMicrophone.makeTapBlock()" 1
 echo "Audio tap isolation check passed"
 
@@ -72,8 +74,56 @@ xcrun swiftc -swift-version 6 -parse-as-library -wmo -module-name MacAudioCheck 
 check_tap_isolation "$scratch/mac-audio.sil" "// closure #1 in MacAudioCapture.makeTapBlock(for:)" 1
 echo "Mac audio tap isolation check passed"
 
+locate_shelfwake() {
+    for candidate in \
+        "${SHELFWAKE_PATH:-}" \
+        "$project_dir/DerivedData/SourcePackages/checkouts/shelfwake" \
+        "$project_dir/../shelfwake"
+    do
+        if [ -n "$candidate" ] && [ -f "$candidate/Package.swift" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+shelfwake_dir=$(locate_shelfwake || true)
+if [ -z "$shelfwake_dir" ]; then
+    echo "Shelfwake Swift package checkout not found; run scripts/verify.sh --offline or set SHELFWAKE_PATH" >&2
+    exit 1
+fi
+
+swift build --package-path "$shelfwake_dir" \
+    --scratch-path "$scratch/shelfwake-build" \
+    --product Shelfwake >/dev/null
+shelfwake_bin=$(swift build --show-bin-path --package-path "$shelfwake_dir" \
+    --scratch-path "$scratch/shelfwake-build")
+
+if [ -d "$shelfwake_bin/Modules" ] && [ -e "$shelfwake_bin/Modules/Shelfwake.swiftmodule" ]; then
+    shelfwake_mod_dir="$shelfwake_bin/Modules"
+else
+    shelfwake_mod_dir="$shelfwake_bin"
+fi
+
+if [ -f "$shelfwake_bin/libShelfwake.a" ]; then
+    shelfwake_link="$shelfwake_bin/libShelfwake.a"
+elif [ -f "$shelfwake_bin/Shelfwake.o" ]; then
+    shelfwake_link="$shelfwake_bin/Shelfwake.o"
+else
+    echo "Shelfwake compiled binary not found in $shelfwake_bin" >&2
+    exit 1
+fi
+
+if [ ! -d "$shelfwake_bin/Shelfwake_Shelfwake.bundle" ]; then
+    echo "Shelfwake resource bundle not found in $shelfwake_bin" >&2
+    exit 1
+fi
+cp -R "$shelfwake_bin/Shelfwake_Shelfwake.bundle" "$scratch/"
+
 xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
     -target arm64-apple-macosx26.0 -swift-version 6 -parse-as-library -warnings-as-errors \
+    -I "$shelfwake_mod_dir" \
     "$project_dir/scripts/CheckMacDesktop.swift" \
     "$project_dir/Mac/MacSettings.swift" \
     "$project_dir/Mac/DictationHistory.swift" \
@@ -97,6 +147,7 @@ xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
     "$project_dir/Mac/OnboardingView.swift" \
     "$project_dir/Shared/LocalDictation.swift" \
     "$project_dir/Shared/TranscriptPolish.swift" \
+    "$shelfwake_link" \
     -o "$scratch/check-mac-desktop"
 
 run_fixture() {
@@ -115,7 +166,8 @@ run_fixture() {
 
 run_fixture "Mac desktop" "$scratch/check-mac-desktop"
 
-xcrun swiftc -swift-version 6 -warnings-as-errors \
+xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
+    -target arm64-apple-macosx26.0 -swift-version 6 -warnings-as-errors \
     "$project_dir/Shared/LocalDictation.swift" \
     "$project_dir/Shared/TranscriptPolish.swift" \
     "$project_dir/Shared/KeyboardSession.swift" \

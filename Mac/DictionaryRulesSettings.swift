@@ -20,7 +20,7 @@ struct DictionaryRulesSettings: View {
                     TranscriptRewriter.isAvailable ? "On-device model available." : "On-device model unavailable on this Mac.",
                     systemImage: TranscriptRewriter.isAvailable ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
                 )
-                .font(.caption).foregroundStyle(TranscriptRewriter.isAvailable ? .green : .orange)
+                .font(.caption).foregroundStyle(TranscriptRewriter.isAvailable ? KuroDesign.successTint : KuroDesign.warningTint)
                 Text("Zero-cloud: runs strictly on-device. Adjusts only punctuation and capitalization while preserving every word, number, path, and identifier.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -28,7 +28,7 @@ struct DictionaryRulesSettings: View {
                 if settings.rulesLoadFailed {
                     Label("Stored rules could not be loaded. Adding or editing a rule will replace the saved data.", systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(KuroDesign.warningTint)
                 }
                 if settings.dictionaryRules.isEmpty {
                     Text("No custom vocabulary or snippet rules yet.").foregroundStyle(.secondary)

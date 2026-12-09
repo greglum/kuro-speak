@@ -2,6 +2,7 @@ import AppKit
 import Carbon
 import CoreAudio
 import Foundation
+import Shelfwake
 import SwiftUI
 import Synchronization
 
@@ -25,6 +26,7 @@ private final class PasteboardReadProbe: NSObject, NSPasteboardItemDataProvider 
     static func main() async throws {
         _ = NSApplication.shared
         try checkSettings()
+        try checkDesignTokens()
         try checkInputFallback()
         try checkHistory()
         try checkShortcuts()
@@ -396,6 +398,59 @@ private final class PasteboardReadProbe: NSObject, NSPasteboardItemDataProvider 
         while !condition() {
             try require(clock.now < deadline, message)
             try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    private static func checkDesignTokens() throws {
+        let palette = ShelfwakePalette.oceanic
+        let liveTokens: [(String, Color, KeyPath<ShelfwakeModeValues, ShelfwakeRGB>)] = [
+            ("primaryTint", KuroDesign.primaryTint, \.primary),
+            ("successTint", KuroDesign.successTint, \.success),
+            ("warningTint", KuroDesign.warningTint, \.warning),
+            ("errorTint", KuroDesign.errorTint, \.danger),
+        ]
+        func sample(_ color: Color, _ name: NSAppearance.Name) throws -> ShelfwakeRGB {
+            guard let appearance = NSAppearance(named: name) else {
+                throw FixtureFailure(message: "Missing appearance \(name.rawValue)")
+            }
+            let nsColor = NSColor(color)
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = nsColor.usingColorSpace(.sRGB)
+            }
+            guard let srgb = resolved else {
+                throw FixtureFailure(message: "Could not resolve color under \(name.rawValue)")
+            }
+            return (Double(srgb.redComponent), Double(srgb.greenComponent), Double(srgb.blueComponent))
+        }
+        func differs(_ a: ShelfwakeRGB, _ b: ShelfwakeRGB) -> Bool {
+            abs(a.red - b.red) > 0.01 || abs(a.green - b.green) > 0.01 || abs(a.blue - b.blue) > 0.01
+        }
+        func matches(_ a: ShelfwakeRGB, _ b: ShelfwakeRGB) -> Bool {
+            abs(a.red - b.red) <= 0.01 && abs(a.green - b.green) <= 0.01 && abs(a.blue - b.blue) <= 0.01
+        }
+        let systemHC = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        for (name, color, keyPath) in liveTokens {
+            let light = try sample(color, .aqua)
+            let dark = try sample(color, .darkAqua)
+            try require(differs(light, dark), "\(name) should differ between light and dark")
+            let expectedLight = palette.values(dark: false, highContrast: systemHC)[keyPath: keyPath]
+            let expectedDark = palette.values(dark: true, highContrast: systemHC)[keyPath: keyPath]
+            try require(matches(light, expectedLight), "\(name) did not match oceanic light token")
+            try require(matches(dark, expectedDark), "\(name) did not match oceanic dark token")
+        }
+        let modeChecks: [(String, KeyPath<ShelfwakeModeValues, ShelfwakeRGB>)] = [
+            ("primary", \.primary), ("ring", \.ring), ("success", \.success),
+            ("warning", \.warning), ("danger", \.danger),
+        ]
+        for (name, keyPath) in modeChecks {
+            let light = palette.values(dark: false, highContrast: false)[keyPath: keyPath]
+            let dark = palette.values(dark: true, highContrast: false)[keyPath: keyPath]
+            let lightHC = palette.values(dark: false, highContrast: true)[keyPath: keyPath]
+            let darkHC = palette.values(dark: true, highContrast: true)[keyPath: keyPath]
+            try require(differs(light, dark), "Shelfwake \(name) should differ between light and dark")
+            try require(differs(light, lightHC), "Shelfwake \(name) should differ in light high contrast")
+            try require(differs(dark, darkHC), "Shelfwake \(name) should differ in dark high contrast")
         }
     }
 

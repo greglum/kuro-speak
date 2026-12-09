@@ -17,14 +17,15 @@ Delivered and error messages hide after 1.6 s and 4 s, respectively. Recovery di
 
 ## Tokens and system preferences
 
-`KuroDesign` in `Mac/DesignTokens.swift` defines spacing in points (`xs` 4, `sm` 8, `md` 12, `lg` 16, `xl` 24) and corner radii (`pill` 22, `card` 14, `control` 8). HUD text and the hairline border use the system label, secondary label, and separator colors. Accent colors resolve against the current light, dark, or higher contrast appearance.
+`KuroDesign` in `Mac/DesignTokens.swift` defines spacing in points (`xs` 4, `sm` 8, `md` 12, `lg` 16, `xl` 24) and corner radii (`pill` 22, `card` 14, `control` 8). HUD text and the hairline border use the system label, secondary label, and separator colors. Semantic status and tint colors (`primaryTint`, `focusRing`, `warningTint`, `successTint`, `errorTint`) come from `Color.shelfwake` (the `Shelfwake` Swift package, Oceanic palette), and Settings, Setup Guide, and the iOS companion apply `.shelfwakeTint()` while keeping native macOS 26 / iOS 26 `MenuBarExtra`, `Form`, toolbars, sheets, and system Liquid Glass chrome untouched. Accent colors resolve against the current light, dark, or higher contrast appearance.
 
 | Token | Light | Dark | High contrast light | High contrast dark |
 | --- | --- | --- | --- | --- |
 | `recordingTint` | `0xE5484D` | `0xEC6467` | `0xB4232A` | `0xFF8A8C` |
-| `warningTint` | `0xB45309` | `0xF59E0B` | `0x9A4D00` | `0xFFC14D` |
-| `successTint` | `0x16A34A` | `0x22C55E` | `0x0B6B2F` | `0x5BE38A` |
-| `errorTint` | `0xDC2626` | `0xF05252` | `0xA31515` | `0xFF8080` |
+| `primaryTint` | `0x176359` | `0x80CEBC` | `0x0D4A42` | `0x9EE5D5` |
+| `warningTint` | `0x854D00` | `0xF2C15A` | `0x663900` | `0xFFD578` |
+| `successTint` | `0x1C6642` | `0x7DD9A8` | `0x0F4D2F` | `0x9BE8BE` |
+| `errorTint` | `0x9F2D28` | `0xFFAAA5` | `0x7F1B17` | `0xFFC4C0` |
 
 The darker light warning tint targets WCAG AA text contrast on translucent light surfaces. Check the timer against the rendered background when changing the tint or material.
 

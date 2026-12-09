@@ -79,7 +79,11 @@ actor TranscriptRewriter {
         let session = preparedSession ?? Self.makeSession()
         preparedSession = nil
         let prompt = Self.prompt(for: text, customVocabulary: customVocabulary)
+        #if compiler(>=6.4)
+        let options = GenerationOptions(samplingMode: .greedy, temperature: 0.0, maximumResponseTokens: wordCount * 2 + 64)
+        #else
         let options = GenerationOptions(sampling: .greedy, temperature: 0.0, maximumResponseTokens: wordCount * 2 + 64)
+        #endif
 
         let rewritten: String? = try? await withThrowingTaskGroup(of: String?.self) { group in
             group.addTask {

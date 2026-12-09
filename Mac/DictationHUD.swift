@@ -283,7 +283,7 @@ private struct DictationHUDView: View {
                     action("Retry", "arrow.clockwise", hint: "Tries to insert the transcript again.") { retry() }
                 }
                 action("Dismiss", "xmark", hint: "Discards the transcript.") { state.onDiscardRecovery?() }
-                action("Copy", "doc.on.doc", prominent: true, tint: .accentColor, hint: "Copies the transcript to paste it.") {
+                action("Copy", "doc.on.doc", prominent: true, tint: KuroDesign.primaryTint, hint: "Copies the transcript to paste it.") {
                     state.onCopyRecovery?()
                 }
             }

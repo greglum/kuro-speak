@@ -1,4 +1,5 @@
 import Foundation
+import Shelfwake
 import SwiftUI
 
 private enum SettingsSection: String, CaseIterable, Identifiable {
@@ -56,6 +57,7 @@ struct SettingsView: View {
             detailContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        .shelfwakeTint()
         .frame(minWidth: 680, minHeight: 460)
         .onAppear { launchAtLogin = settings.launchAtLoginEnabled; permissions.startMonitoring() }
         .onDisappear { permissions.stopMonitoring(); cancelLocaleTasks() }
@@ -100,7 +102,7 @@ struct SettingsView: View {
             }
             Section("Behavior") {
                 Toggle("Launch at login", isOn: loginToggle)
-                if let launchAtLoginError { Text(launchAtLoginError).font(.caption).foregroundStyle(.red) }
+                if let launchAtLoginError { Text(launchAtLoginError).font(.caption).foregroundStyle(KuroDesign.errorTint) }
                 Toggle("Show live transcript in HUD", isOn: $s.showLivePreviewInHUD)
             }
             Section("Setup") { Button("Open Setup Guide", action: onOpenOnboarding) }
@@ -124,7 +126,7 @@ struct SettingsView: View {
                 }
             }
             Section("Dictation Language") {
-                if let localeError { Text(localeError).font(.caption).foregroundStyle(.red) }
+                if let localeError { Text(localeError).font(.caption).foregroundStyle(KuroDesign.errorTint) }
                 if locales.isEmpty {
                     Text("Loading supported on-device languages…").foregroundStyle(.secondary)
                 } else {
@@ -143,8 +145,8 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(info.displayName)
-                    if isActive { statusPill("Active", color: .accentColor) }
-                    if info.isInstalled { statusPill("Installed", color: .green) }
+                    if isActive { statusPill("Active", color: KuroDesign.primaryTint) }
+                    if info.isInstalled { statusPill("Installed", color: KuroDesign.successTint) }
                 }
                 Text(info.id).font(.caption).foregroundStyle(.secondary)
             }
@@ -197,7 +199,7 @@ struct SettingsView: View {
                         }
                     }
                 }
-                if let permissionsError { Text(permissionsError).font(.caption).foregroundStyle(.red) }
+                if let permissionsError { Text(permissionsError).font(.caption).foregroundStyle(KuroDesign.errorTint) }
             }
             Section("Recent History") {
                 HStack {
@@ -237,7 +239,7 @@ struct SettingsView: View {
                 Section {
                     GroupBox {
                         Label("Secure Input is active in another app. Global shortcuts and automatic paste are paused until that field loses focus.", systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
+                            .foregroundStyle(KuroDesign.warningTint).frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
@@ -247,7 +249,7 @@ struct SettingsView: View {
                         Button("Request") { Task { _ = await permissions.requestMicrophoneAccess() } }
                     } else { Button("Open Settings") { openSettings(permissions.openMicrophoneSettings()) } }
                 }
-                permissionRow("Accessibility", state: (permissions.accessibilityGranted ? "Granted" : "Not Granted", permissions.accessibilityGranted ? .green : .orange)) {
+                permissionRow("Accessibility", state: (permissions.accessibilityGranted ? "Granted" : "Not Granted", permissions.accessibilityGranted ? KuroDesign.successTint : KuroDesign.warningTint)) {
                     if !permissions.accessibilityGranted { Button("Request") { permissions.promptAccessibilityAccess() } }
                     Button("Open Settings") { openSettings(permissions.openAccessibilitySettings()) }
                 }
@@ -255,7 +257,7 @@ struct SettingsView: View {
                     if permissions.clipboardRestore == .askOrDefault { Button("Request Access") { permissions.requestClipboardRestoreAccess() } }
                     Button("Open Settings") { openSettings(permissions.openPrivacySettings()) }
                 }
-                if let permissionsError { Text(permissionsError).font(.caption).foregroundStyle(.red) }
+                if let permissionsError { Text(permissionsError).font(.caption).foregroundStyle(KuroDesign.errorTint) }
             }
         }
         .formStyle(.grouped)
@@ -282,17 +284,17 @@ struct SettingsView: View {
     private var micState: (text: String, color: Color) {
         switch permissions.microphone {
         case .notDetermined: ("Not Determined", .secondary)
-        case .granted: ("Granted", .green)
-        case .denied: ("Denied", .red)
-        case .restricted: ("Restricted", .red)
+        case .granted: ("Granted", KuroDesign.successTint)
+        case .denied: ("Denied", KuroDesign.errorTint)
+        case .restricted: ("Restricted", KuroDesign.errorTint)
         }
     }
 
     private var clipboardState: (text: String, color: Color) {
         switch permissions.clipboardRestore {
-        case .alwaysAllow: ("Always Allow", .green)
-        case .askOrDefault: ("Ask or Default", .orange)
-        case .denied: ("Denied", .red)
+        case .alwaysAllow: ("Always Allow", KuroDesign.successTint)
+        case .askOrDefault: ("Ask or Default", KuroDesign.warningTint)
+        case .denied: ("Denied", KuroDesign.errorTint)
         }
     }
 

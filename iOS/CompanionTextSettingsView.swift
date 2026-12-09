@@ -1,3 +1,4 @@
+import Shelfwake
 import SwiftUI
 
 struct CompanionTextSettingsView: View {
@@ -26,7 +27,7 @@ struct CompanionTextSettingsView: View {
                         systemImage: "exclamationmark.triangle.fill"
                     )
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Color.shelfwake.warning)
                 }
                 if preferences.dictionaryRules.isEmpty {
                     Text("No custom vocabulary or snippet rules yet.")

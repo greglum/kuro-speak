@@ -1,6 +1,6 @@
 # Kuro Speak Desktop 1.0 handoff
 
-Version 1.0.0 uses Swift 6. `project.yml` targets macOS 26 with `PromptDictationMac` and iOS 26 with `PromptDictationMobile` and its embedded `PromptDictationKeyboard`.
+Version 1.0.0 uses Swift 6 and the `Shelfwake` package (`project.yml`) for `PromptDictationMac` (macOS 26) and `PromptDictationMobile` with `PromptDictationKeyboard` (iOS 26).
 
 ## Desktop flow
 
@@ -9,7 +9,7 @@ Version 1.0.0 uses Swift 6. `project.yml` targets macOS 26 with `PromptDictation
 - `Mac/MacAudioCapture.swift` runs the engine, streams copied PCM buffers, and measures input level. `Mac/AudioInputDevices.swift` lists inputs and resolves device UIDs.
 - `Mac/InsertionTarget.swift` rechecks PID, window, field, and target kind, including selection for direct Accessibility (AX) insertion. It tries AX where possible and falls back to Cmd-V. Recognized terminals receive single-line paste only. `Mac/ClipboardRestore.swift` handles snapshots, restore, and explicit copy.
 - `Mac/MacSettings.swift` stores preferences under `kuroSpeak.*` in `UserDefaults`, including dictionary rules as `TranscriptPolish.Rule` with size and duplicate-ID load guards, and manages launch at login. `Mac/DictationHistory.swift` owns recent transcripts. `Mac/TranscriptRewriter.swift` runs optional punctuation and casing cleanup after deterministic polish.
-- `Mac/PermissionStatus.swift` monitors system permissions and Secure Input. `Mac/WindowHost.swift` hosts `Mac/SettingsView.swift` and `Mac/DictionaryRulesSettings.swift`, with shortcut capture in `Mac/ShortcutRecorderField.swift`, and the Setup Guide in `Mac/OnboardingView.swift`. `Mac/DictationHUD.swift` owns the non-activating panel. `Mac/DesignTokens.swift` defines its tokens.
+- `Mac/PermissionStatus.swift` monitors system permissions and Secure Input. `Mac/WindowHost.swift` hosts `Mac/SettingsView.swift` and `Mac/DictionaryRulesSettings.swift`, with shortcut capture in `Mac/ShortcutRecorderField.swift`, and the Setup Guide in `Mac/OnboardingView.swift`. `Mac/DictationHUD.swift` owns the non-activating panel. `Mac/DesignTokens.swift` adapts `Color.shelfwake` tokens.
 
 ## Shared code and iOS
 

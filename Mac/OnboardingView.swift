@@ -1,3 +1,4 @@
+import Shelfwake
 import SwiftUI
 
 @MainActor
@@ -71,6 +72,7 @@ struct OnboardingView: View {
                 }
             }
         }
+        .shelfwakeTint()
         .padding(24)
         .frame(width: Self.windowSize.width, height: Self.windowSize.height)
         .onAppear { permissions.startMonitoring() }
@@ -94,7 +96,7 @@ struct OnboardingView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     switch permissions.microphone {
                     case .granted:
-                        Label("Access granted", systemImage: "checkmark.circle").foregroundStyle(.green)
+                        Label("Access granted", systemImage: "checkmark.circle").foregroundStyle(KuroDesign.successTint)
                     case .notDetermined:
                         Text("Allow microphone access to dictate.")
                         Button("Grant Access") { Task { await permissions.requestMicrophoneAccess() } }
@@ -105,7 +107,7 @@ struct OnboardingView: View {
                         }
                         if microphoneError {
                             Text("Open System Settings and go to Privacy & Security > Microphone.")
-                                .foregroundStyle(.red)
+                                .foregroundStyle(KuroDesign.errorTint)
                         }
                     }
                 }
@@ -114,7 +116,7 @@ struct OnboardingView: View {
             GroupBox("Accessibility") {
                 VStack(alignment: .leading, spacing: 8) {
                     if permissions.accessibilityGranted {
-                        Label("Access granted", systemImage: "checkmark.circle").foregroundStyle(.green)
+                        Label("Access granted", systemImage: "checkmark.circle").foregroundStyle(KuroDesign.successTint)
                     } else {
                         Text("Allow Accessibility access to insert dictated text into apps.")
                         HStack {
@@ -125,7 +127,7 @@ struct OnboardingView: View {
                         }
                         if accessibilityError {
                             Text("Open System Settings and go to Privacy & Security > Accessibility.")
-                                .foregroundStyle(.red)
+                                .foregroundStyle(KuroDesign.errorTint)
                         }
                     }
                 }
@@ -133,7 +135,7 @@ struct OnboardingView: View {
             }
             if permissions.secureInputActive {
                 Label("Secure Input is active. Close the secure field or app before using the shortcut.", systemImage: "lock")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(KuroDesign.warningTint)
             }
         }
     }
@@ -145,7 +147,7 @@ struct OnboardingView: View {
                     Text(Locale.current.localizedString(forIdentifier: locale.identifier) ?? locale.identifier)
                     assetControls
                     if let downloadError {
-                        Text(downloadError).foregroundStyle(.red)
+                        Text(downloadError).foregroundStyle(KuroDesign.errorTint)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -182,7 +184,7 @@ struct OnboardingView: View {
                         switch permissions.clipboardRestore {
                         case .alwaysAllow: Text("Clipboard access is allowed.").foregroundStyle(.secondary)
                         case .askOrDefault: Text("macOS may ask for clipboard access.").foregroundStyle(.secondary)
-                        case .denied: Text("Clipboard access is denied.").foregroundStyle(.orange)
+                        case .denied: Text("Clipboard access is denied.").foregroundStyle(KuroDesign.warningTint)
                         }
                     }
                 }
@@ -195,8 +197,8 @@ struct OnboardingView: View {
     private var assetControls: some View {
         switch assetState {
         case nil: ProgressView("Checking speech language…")
-        case .unsupported: Text("This language is unavailable for on-device dictation.").foregroundStyle(.orange)
-        case .installed: Label("Ready for offline dictation", systemImage: "checkmark.circle").foregroundStyle(.green)
+        case .unsupported: Text("This language is unavailable for on-device dictation.").foregroundStyle(KuroDesign.warningTint)
+        case .installed: Label("Ready for offline dictation", systemImage: "checkmark.circle").foregroundStyle(KuroDesign.successTint)
         case .notInstalled: Button("Download", action: startDownload)
         case .downloading(let progress):
             if downloadTask == nil {

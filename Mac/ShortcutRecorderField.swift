@@ -54,7 +54,7 @@ struct ShortcutRecorderField: View {
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .stroke(recorder.isRecording ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: 1)
+                            .stroke(recorder.isRecording ? KuroDesign.focusRing : Color(nsColor: .separatorColor), lineWidth: 1)
                     )
                     .accessibilityLabel(recorder.isRecording ? "Recording shortcut" : "Current shortcut \(shortcut.displayString)")
 
@@ -81,7 +81,7 @@ struct ShortcutRecorderField: View {
             if let errorMessage = recorder.errorMessage {
                 Text(errorMessage)
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(KuroDesign.errorTint)
             }
         }
         .onDisappear { recorder.stop() }
