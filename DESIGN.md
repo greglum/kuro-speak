@@ -19,7 +19,7 @@ Delivered and error messages hide after 1.6 s and 4 s, respectively. Recovery di
 
 ## Tokens and system preferences
 
-`KuroDesign` in `Mac/DesignTokens.swift` defines spacing in points (`xs` 4, `sm` 8, `md` 12, `lg` 16, `xl` 24) and corner radii (`pill` 22, `card` 14, `control` 8). HUD text and borders use system colors. Status and focus colors come from Shelfwake Oceanic. Settings, Setup Guide, and the iOS companion use `.shelfwakeTint()` with native forms, navigation, and Liquid Glass. Shelfwake colors adapt to light, dark, and Increase Contrast.
+`KuroDesign` in `Mac/DesignTokens.swift` defines spacing in points (`xs` 4, `sm` 8, `md` 12, `lg` 16) and the corner radius (`pill` 22). HUD text and borders use system colors. Status and focus colors come from Shelfwake Oceanic. Settings, Setup Guide, and the iOS companion use `.shelfwakeTint()` with native forms, navigation, and Liquid Glass. Shelfwake colors adapt to light, dark, and Increase Contrast.
 
 | Token | Light | Dark | High contrast light | High contrast dark |
 | --- | --- | --- | --- | --- |

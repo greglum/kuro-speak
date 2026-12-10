@@ -110,7 +110,6 @@ enum ClipboardSnapshotResult: Sendable {
     case captured(ClipboardSnapshot)
     case empty
     case skippedAccessPrompt
-    case skippedDenied
     case skippedProtected
     case skippedUnsupportedOrOversized
 }
@@ -118,18 +117,7 @@ enum ClipboardSnapshotResult: Sendable {
 @MainActor
 enum ClipboardRestore {
     static func captureIfSafe(from pasteboard: NSPasteboard = .general) -> ClipboardSnapshotResult {
-        if pasteboard === NSPasteboard.general {
-            switch pasteboard.accessBehavior {
-            case .alwaysDeny:
-                return .skippedDenied
-            case .default, .ask:
-                return .skippedAccessPrompt
-            case .alwaysAllow:
-                break
-            @unknown default:
-                return .skippedAccessPrompt
-            }
-        }
+        if pasteboard === NSPasteboard.general, pasteboard.accessBehavior != .alwaysAllow { return .skippedAccessPrompt }
 
         guard let items = pasteboard.pasteboardItems, !items.isEmpty else {
             return .empty

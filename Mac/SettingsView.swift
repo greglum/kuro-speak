@@ -233,39 +233,9 @@ struct SettingsView: View {
                 }
                 if let permissionsError { Text(permissionsError).font(.caption).foregroundStyle(KuroDesign.errorTint) }
             }
-            Section("Recent History") {
-                HStack {
-                    TextField("Search history", text: $historySearch)
-                    Button("Clear All", role: .destructive) { history.clear() }.disabled(history.entries.isEmpty)
-                }
-                if filteredHistory.isEmpty {
-                    Text(history.entries.isEmpty ? "No dictations recorded yet." : "No matching entries.").foregroundStyle(.secondary)
-                } else {
-                    ForEach(filteredHistory) { historyEntryRow($0) }
-                }
-            }
+            RecentHistorySettings(history: history, search: $historySearch, onCopy: onCopyHistory)
         }
         .formStyle(.grouped)
-    }
-
-    private func historyEntryRow(_ entry: DictationHistoryEntry) -> some View {
-        let summary = entry.timestamp.formatted(date: .abbreviated, time: .shortened)
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(entry.text).lineLimit(3)
-            HStack(spacing: 8) {
-                Text(entry.timestamp.formatted(date: .abbreviated, time: .shortened))
-                Text(entry.localeIdentifier)
-                if let app = entry.destinationApp, !app.isEmpty { Text(app) }
-                Text(entry.outcomeLabel)
-                Spacer()
-                Button("Copy") { onCopyHistory(entry.text) }
-                    .accessibilityLabel("Copy dictation from \(summary)")
-                Button("Delete", role: .destructive) { history.remove(id: entry.id) }
-                    .accessibilityLabel("Delete dictation from \(summary)")
-            }
-            .font(.caption).foregroundStyle(.secondary)
-        }
-        .padding(.vertical, 2)
     }
 
     private var permissionsSection: some View {
@@ -318,14 +288,6 @@ struct SettingsView: View {
         Text(text).font(.caption.weight(.medium)).foregroundStyle(color)
             .padding(.horizontal, 8).padding(.vertical, 2)
             .background(Capsule().fill(color.opacity(0.14)))
-    }
-
-    private var filteredHistory: [DictationHistoryEntry] {
-        let query = historySearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return history.entries }
-        return history.entries.filter {
-            $0.text.localizedCaseInsensitiveContains(query) || ($0.destinationApp ?? "").localizedCaseInsensitiveContains(query)
-        }
     }
 
     private var micState: (text: String, color: Color) {

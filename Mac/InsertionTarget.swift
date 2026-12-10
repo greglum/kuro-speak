@@ -30,8 +30,7 @@ struct InsertionTarget {
     ]
     private static var axConfiguredPIDs: Set<pid_t> = []
     @MainActor private static var pendingRestoreTask: Task<Void, Never>?
-    @MainActor private static var pendingRestore: (snapshot: ClipboardSnapshot, expectedChangeCount: Int)?
-    @MainActor private static var pendingRestorePasteboardName: NSPasteboard.Name?
+    @MainActor private static var pendingRestore: (snapshot: ClipboardSnapshot, expectedChangeCount: Int, pasteboardName: NSPasteboard.Name)?
     @MainActor private static var lastSelfRestore: (pasteboardName: NSPasteboard.Name, fromChangeCount: Int, toChangeCount: Int)?
 
     let pid: pid_t
@@ -136,15 +135,13 @@ struct InsertionTarget {
         pendingRestoreTask = nil
 
         let previousPending = pendingRestore
-        let previousPasteboardName = pendingRestorePasteboardName
         pendingRestore = nil
-        pendingRestorePasteboardName = nil
         if lastSelfRestore?.pasteboardName == clipboard.name { lastSelfRestore = nil }
 
         let capturedSnapshot: ClipboardSnapshot? = if !options.restoreClipboard {
             nil
         } else if let previousPending,
-                  previousPasteboardName == clipboard.name,
+                  previousPending.pasteboardName == clipboard.name,
                   clipboard.changeCount == previousPending.expectedChangeCount {
             previousPending.snapshot
         } else if case let .captured(snapshot) = ClipboardRestore.captureIfSafe(from: clipboard) {
@@ -174,8 +171,7 @@ struct InsertionTarget {
 
         if let capturedSnapshot {
             let delayMs = max(0, options.restoreDelayMs)
-            pendingRestore = (snapshot: capturedSnapshot, expectedChangeCount: count)
-            pendingRestorePasteboardName = clipboard.name
+            pendingRestore = (snapshot: capturedSnapshot, expectedChangeCount: count, pasteboardName: clipboard.name)
             pendingRestoreTask = Task { @MainActor in
                 if delayMs > 0 {
                     do { try await Task.sleep(for: .milliseconds(delayMs)) } catch { return }
@@ -184,9 +180,8 @@ struct InsertionTarget {
                 if ClipboardRestore.restore(capturedSnapshot, to: clipboard, expectedChangeCount: count) {
                     lastSelfRestore = (pasteboardName: clipboard.name, fromChangeCount: count, toChangeCount: clipboard.changeCount)
                 }
-                if pendingRestore?.expectedChangeCount == count, pendingRestorePasteboardName == clipboard.name {
+                if pendingRestore?.expectedChangeCount == count, pendingRestore?.pasteboardName == clipboard.name {
                     pendingRestore = nil
-                    pendingRestorePasteboardName = nil
                     pendingRestoreTask = nil
                 }
             }

@@ -11,13 +11,10 @@ enum KuroDesign {
     static let sm: CGFloat = 8
     static let md: CGFloat = 12
     static let lg: CGFloat = 16
-    static let xl: CGFloat = 24
 
     // MARK: Corner radii
 
     static let pill: CGFloat = 22
-    static let card: CGFloat = 14
-    static let control: CGFloat = 8
 
     // MARK: HUD sizing
 

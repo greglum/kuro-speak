@@ -117,8 +117,8 @@ final class MobileDictation {
         let keepTranscription = wasActive && preserveTranscript && phase == .processing && transcription != nil
         let command = (wasActive && (phase == .delivering || phase == .recovery)) ? transport?.command() : nil
         let alreadyCompleted = wasActive && (
-            (phase == .delivering && completes(command, ticket: ticket, claim: delivery?.claim)) ||
-            (phase == .recovery && lastDelivery.map { completes(command, ticket: $0.ticket, claim: $0.claim) } == true)
+            (phase == .delivering && command?.completes(ticket: ticket, claim: delivery?.claim) == true) ||
+            (phase == .recovery && lastDelivery.map { command?.completes(ticket: $0.ticket, claim: $0.claim) == true } == true)
         )
         startup?.task.cancel()
         startup = nil
@@ -363,7 +363,7 @@ final class MobileDictation {
                 }
             case .result, .recovery: clearResult(message: "Transcript cleared after 45 seconds.")
             case .delivering:
-                if completes(command, ticket: ticket, claim: delivery?.claim) {
+                if command?.completes(ticket: ticket, claim: delivery?.claim) == true {
                     clearResult()
                 } else {
                     let unconfirmed = delivery
@@ -383,7 +383,7 @@ final class MobileDictation {
                 return false
             }
         }
-        if phase == .recovery, let last = lastDelivery, completes(command, ticket: last.ticket, claim: last.claim) {
+        if phase == .recovery, let last = lastDelivery, command?.completes(ticket: last.ticket, claim: last.claim) == true {
             clearResult()
         }
         if let command, command.ticket == ticket {
@@ -410,11 +410,6 @@ final class MobileDictation {
             }
         }
         return publishStatus()
-    }
-
-    private func completes(_ command: KeyboardSession.Command?, ticket: UUID, claim: UUID?) -> Bool {
-        guard let command, command.ticket == ticket, case let .completeInsertion(completed) = command.action else { return false }
-        return completed == claim
     }
 
     private func clearResult(message: String? = nil) {

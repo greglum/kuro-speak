@@ -2,7 +2,7 @@ import AppKit
 import Carbon
 import Foundation
 
-struct DictationShortcut: Sendable, Codable, Equatable {
+struct DictationShortcut: Sendable, Equatable {
     var keyCode: UInt32
     var carbonModifiers: UInt32
 
@@ -123,7 +123,7 @@ struct DictationShortcut: Sendable, Codable, Equatable {
     }
 }
 
-enum DictationTriggerMode: String, Sendable, Codable, Equatable, CaseIterable {
+enum DictationTriggerMode: String, Sendable, Equatable {
     case toggle
     case hold
 }
@@ -256,18 +256,14 @@ final class DictationHotKey {
         )
     }
 
-    @discardableResult
-    func setEscapeCancelEnabled(_ enabled: Bool) -> Bool {
+    func setEscapeCancelEnabled(_ enabled: Bool) {
         wantsEscapeCancel = enabled
         if !enabled {
             unregisterEscape()
-            return true
+            return
         }
-        guard !shortcutCaptureActive else { return false }
-        if escapeRegistration != nil { return true }
-        guard let registered = registerHotKey(UInt32(kVK_Escape), 0, id: Self.escapeID) else { return false }
-        escapeRegistration = registered
-        return true
+        guard !shortcutCaptureActive, escapeRegistration == nil else { return }
+        escapeRegistration = registerHotKey(UInt32(kVK_Escape), 0, id: Self.escapeID)
     }
 
     private func unregisterEscape() {

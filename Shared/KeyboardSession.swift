@@ -32,6 +32,11 @@ struct KeyboardSession {
         }
         var ticket: UUID
         var action: Action
+
+        func completes(ticket: UUID, claim: UUID?) -> Bool {
+            guard self.ticket == ticket, case let .completeInsertion(completed) = action else { return false }
+            return completed == claim
+        }
     }
 
     private let container: URL

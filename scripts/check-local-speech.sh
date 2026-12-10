@@ -146,6 +146,7 @@ xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
     "$project_dir/Mac/MacDictation.swift" \
     "$project_dir/Mac/ShortcutRecorderField.swift" \
     "$project_dir/Mac/SettingsView.swift" \
+    "$project_dir/Mac/RecentHistorySettings.swift" \
     "$project_dir/Mac/DictionaryRulesSettings.swift" \
     "$project_dir/Mac/OnboardingView.swift" \
     "$project_dir/Shared/DictationError.swift" \
