@@ -183,7 +183,7 @@ final class MacDictation {
         switch phase {
         case .idle:
             guard canStart else {
-                status = "Copy or discard the previous transcript in the menu."
+                status = "Copy or dismiss the previous transcript in the menu."
                 beepIfShortcut(source)
                 return
             }
@@ -407,7 +407,7 @@ final class MacDictation {
         hud.retryAvailable = result.allowsRetry
         hud.update(.recovery(status: status, preview: result.text))
         after(.pending, .seconds(45)) { d in
-            let expired = "Transcript cleared from the Kuro Speak menu after 45 seconds."
+            let expired = "Transcript closed after 45 seconds. It stays in Recent Dictations."
             d.clearPending(status: expired)
             d.hud.hide()
             d.announce(expired)

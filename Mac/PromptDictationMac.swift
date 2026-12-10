@@ -21,7 +21,7 @@ struct PromptDictationMac: App {
                 if dictation.canRetryInsert {
                     Button("Retry Insert") { dictation.retryInsert() }
                 }
-                Button("Discard Transcript") { dictation.discard() }
+                Button("Dismiss Transcript") { dictation.discard() }
             }
             if !dictation.accessibilityEnabled {
                 Button("Enable Insertion in Other Apps") { dictation.requestAccessibility() }

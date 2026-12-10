@@ -288,7 +288,7 @@ private struct DictationHUDView: View {
                 if state.retryAvailable, let retry = state.onRetryInsert {
                     action("Retry", "arrow.clockwise", hint: "Tries to insert the transcript again.") { retry() }
                 }
-                action("Dismiss", "xmark", hint: "Discards the transcript.") { state.onDiscardRecovery?() }
+                action("Dismiss", "xmark", hint: "Closes this message. The transcript stays in Recent Dictations.") { state.onDiscardRecovery?() }
                 action("Copy", "doc.on.doc", prominent: true, tint: KuroDesign.primaryTint, foreground: KuroDesign.primaryForeground, hint: "Copies the transcript to paste it.") {
                     state.onCopyRecovery?()
                 }
