@@ -64,7 +64,8 @@ private struct MobileDictationView: View {
                 Section("Keyboard session") {
                     if dictation.isStarting {
                         ProgressView("Preparing dictation…")
-                        Button("Cancel", role: .destructive) { dictation.end() }
+                        // A tap delivered just after startup finishes ends the live session, so it gets no message.
+                        Button("Cancel", role: .destructive) { dictation.end(message: dictation.isActive ? nil : "Preparation canceled.") }
                             .buttonStyle(.bordered)
                     } else if dictation.isActive {
                         Label("Microphone active", systemImage: "mic.fill")
@@ -130,7 +131,9 @@ private struct MobileDictationView: View {
                             if dictation.phase == .recording {
                                 dictation.interrupt(message: "Session ended.")
                             } else {
-                                dictation.end(preserveTranscript: true)
+                                // With nothing to keep, end() sets no message of its own.
+                                let idle = dictation.phase == .ready || dictation.phase == .failed
+                                dictation.end(message: idle ? "Session ended." : nil, preserveTranscript: true)
                             }
                         }
                         .buttonStyle(.bordered)
