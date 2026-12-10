@@ -49,6 +49,7 @@ struct SettingsView: View {
     @State private var downloadingLocaleID: String?
     @State private var downloadProgress: Double = 0
     @State private var localeError: String?
+    @State private var localeErrorID: String?
     @State private var historySearch = ""
     @State private var permissionsError: String?
 
@@ -350,6 +351,7 @@ struct SettingsView: View {
         guard !Task.isCancelled, localeLoadToken == token else { return }
         locales = list
         localesLoaded = true
+        if list.contains(where: { $0.id == localeErrorID && $0.isInstalled }) { localeError = nil }
         if settings.localeIdentifier == requestedLocale {
             activeCanonicalLocaleID = resolved?.identifier
         }
@@ -379,6 +381,7 @@ struct SettingsView: View {
             } catch is CancellationError {
             } catch {
                 guard downloadToken == token else { return }
+                localeErrorID = info.id
                 localeError = "\(info.displayName): \(error.localizedDescription)"
             }
         }
