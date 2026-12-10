@@ -131,9 +131,9 @@ enum ClipboardRestore {
         to pasteboard: NSPasteboard = .general,
         expectedChangeCount: Int
     ) -> Bool {
-        guard pasteboard.changeCount == expectedChangeCount else { return false }
         let items = snapshot.rebuildItems()
-        guard !items.isEmpty else { return false }
+        // Check last, right before clearing, so a copy made while the items are rebuilt is kept.
+        guard !items.isEmpty, pasteboard.changeCount == expectedChangeCount else { return false }
 
         let count = pasteboard.prepareForNewContents(with: .currentHostOnly)
         let wrote = pasteboard.writeObjects(items)
