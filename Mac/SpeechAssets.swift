@@ -25,7 +25,8 @@ enum SpeechAssets {
             return try await change()
         }
         lastChange = Task { _ = try? await task.value }
-        return try await task.value
+        // A caller cancelled while queued must not go on to evict or reserve.
+        return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 
     @MainActor private static func endInstall(_ id: String, succeeded: Bool) -> Bool {
@@ -84,6 +85,7 @@ enum SpeechAssets {
         try Task.checkCancellation()
         let id = resolved.identifier
         try await serialized {
+            try Task.checkCancellation()
             let reserved = await AssetInventory.reservedLocales
             if !reserved.contains(resolved), reserved.count >= AssetInventory.maximumReservedLocales {
                 // Never evict the language in use or one that is still installing.
@@ -137,7 +139,9 @@ enum SpeechAssets {
 
     static func releaseReservation(for locale: Locale) async {
         guard let resolved = await canonicalLocale(for: locale.identifier) else { return }
-        await AssetInventory.release(reservedLocale: resolved)
+        try? await serialized {
+            if installs[resolved.identifier] == nil { await AssetInventory.release(reservedLocale: resolved) }
+        }
     }
 
     static func transcriber(locale: Locale) -> SpeechTranscriber {
