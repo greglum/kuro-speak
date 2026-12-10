@@ -305,7 +305,7 @@ struct SettingsView: View {
 
     private var micState: (text: String, color: Color) {
         switch permissions.microphone {
-        case .notDetermined: ("Not Determined", .secondary)
+        case .notDetermined: ("Not Requested", .secondary)
         case .granted: ("Granted", KuroDesign.successTint)
         case .denied: ("Denied", KuroDesign.errorTint)
         case .restricted: ("Restricted", KuroDesign.errorTint)
@@ -315,7 +315,7 @@ struct SettingsView: View {
     private var clipboardState: (text: String, color: Color) {
         switch permissions.clipboardRestore {
         case .alwaysAllow: ("Always Allow", KuroDesign.successTint)
-        case .askOrDefault: ("Ask or Default", KuroDesign.warningTint)
+        case .askOrDefault: ("Ask", KuroDesign.warningTint)
         case .denied: ("Denied", KuroDesign.errorTint)
         }
     }

@@ -77,7 +77,7 @@ extension DictationKeyboard {
         case .recovery:
             show("Check the draft. Open Kuro Speak to recover the transcript.", button: "Insert", enabled: false)
         case .failed:
-            show(status.message ?? "Transcription failed.", button: "Retry")
+            show(status.message ?? "Transcription failed.", button: "Dictate", symbol: "mic.fill")
         }
     }
 

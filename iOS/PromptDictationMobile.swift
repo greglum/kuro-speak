@@ -78,7 +78,7 @@ private struct MobileDictationView: View {
                         Text("Dictate here or use the Kuro Speak keyboard in another app.")
                             .foregroundStyle(.secondary)
                     } else {
-                        Text("Finish, copy, or discard the recovered transcript before starting a new session.")
+                        Text("Copy, discard, or cancel the recovered transcript below before starting a new session.")
                             .foregroundStyle(.secondary)
                     }
 
