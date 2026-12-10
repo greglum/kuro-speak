@@ -31,6 +31,11 @@ final class DictationHistory {
 
     func setDiskPersistenceEnabled(_ enabled: Bool) {
         diskPersistenceEnabled = enabled
+        // A crash between staging and rename can leave a full copy of the history behind.
+        for url in (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        where url.lastPathComponent.hasPrefix(".history-") && url.pathExtension == "tmp" {
+            try? FileManager.default.removeItem(at: url)
+        }
         if enabled {
             let stored = (try? JSONDecoder().decode([DictationHistoryEntry].self, from: Data(contentsOf: fileURL))) ?? []
             var merged = entries
