@@ -31,6 +31,8 @@ struct InsertionTarget {
     private static var axConfiguredPIDs: Set<pid_t> = []
     @MainActor private static var pendingRestoreTask: Task<Void, Never>?
     @MainActor private static var pendingRestore: (snapshot: ClipboardSnapshot, expectedChangeCount: Int, pasteboardName: NSPasteboard.Name)?
+    /// True while a clipboard restore is scheduled for the last paste.
+    @MainActor static var willRestoreClipboard: Bool { pendingRestore != nil }
     @MainActor private static var lastSelfRestore: (pasteboardName: NSPasteboard.Name, fromChangeCount: Int, toChangeCount: Int)?
 
     let pid: pid_t
