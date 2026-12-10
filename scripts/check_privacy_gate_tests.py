@@ -128,295 +128,120 @@ def run_gate(overrides=None, extra_untracked=None):
         )
 
 
-def expect_pass(name, overrides=None, extra_untracked=None):
-    result = run_gate(overrides=overrides, extra_untracked=extra_untracked)
-    if result.returncode != 0:
-        raise AssertionError(f"{name}: expected pass, got rc={result.returncode}: {result.stderr.strip() or result.stdout.strip()}")
+MAC_CLIP = "Mac/ClipboardRestore.swift"
+MAC_INS = "Mac/InsertionTarget.swift"
+MAC_REW = "Mac/TranscriptRewriter.swift"
+POLISH = "Shared/TranscriptPolish.swift"
+IOS = "iOS/MobileDictation.swift"
 
 
-def expect_fail(name, needle, overrides=None, extra_untracked=None):
-    result = run_gate(overrides=overrides, extra_untracked=extra_untracked)
-    combined = f"{result.stdout}\n{result.stderr}"
-    if result.returncode == 0:
-        raise AssertionError(f"{name}: expected failure containing {needle!r}, but gate passed")
-    if needle not in combined:
-        raise AssertionError(f"{name}: expected {needle!r} in failure output, got: {combined.strip()}")
+def mac_func(body, params="_ pasteboard: NSPasteboard"):
+    return f"import AppKit\nfunc write({params}) {{\n{body}}}\n"
+
+
+def ios_copy(body):
+    return f"import UIKit\nfunc copyText(_ text: String) {{ {body} }}\n"
+
+
+def yml(old, new):
+    assert old in BASE_PROJECT_YML, old
+    return {"project.yml": BASE_PROJECT_YML.replace(old, new, 1)}
+
+
+SHELFWAKE = "packages:\n  Shelfwake:\n    url: https://github.com/greglum/shelfwake.git\n    from: 0.1.0\n"
+BAD_PBXPROJ = (
+    "// !$*UTF8*$!\n{\n\tarchiveVersion = 1;\n\tobjectVersion = 77;\n\tobjects = {\n"
+    '\t\tAAA = {isa = PBXProject; projectDirPath = "/tmp/evil"; projectRoot = ""; targets = (); buildConfigurationList = BBB;};\n'
+    "\t};\n\trootObject = AAA;\n}\n"
+)
+
+# (name, needle or None for expected pass, tracked overrides, untracked extras)
+CASES = [
+    ("baseline_valid", None, {}, {}),
+    ("valid_pasteboard_item_with_nspasteboard", None, {MAC_CLIP: BASELINE_FILES[MAC_CLIP] + (
+        "func copyExplicit(_ text: String, to pasteboard: NSPasteboard = .general) {\n"
+        "    _ = pasteboard.prepareForNewContents(with: .currentHostOnly)\n"
+        "    _ = pasteboard.setString(text, forType: .string)\n}\n")}, {}),
+    ("bad_a_extended_regex_hides_urlsession", "URLSession", {POLISH: "let r = #/https://example.com/#; _ = URLSession.shared\n"}, {}),
+    ("bad_b_raw_string_hides_pcc", "PrivateCloudComputeLanguageModel", {MAC_REW: 'let s = #"see "https://" //"#; _ = PrivateCloudComputeLanguageModel.self\n'}, {}),
+    ("bad_c_else_branch_unprepared_pasteboard", "prepareForNewContents", {MAC_CLIP: mac_func(
+        "    if flag {\n        _ = pasteboard.prepareForNewContents(with: .currentHostOnly)\n"
+        '    } else {\n        _ = pasteboard.setString("x", forType: .string)\n    }\n', "_ flag: Bool, pasteboard: NSPasteboard")}, {}),
+    ("bad_d1_cross_receiver_unprepared_pasteboard", "prepareForNewContents", {MAC_CLIP: mac_func(
+        '    _ = pb.prepareForNewContents(with: .currentHostOnly)\n    _ = NSPasteboard.general.setString("x", forType: .string)\n', "_ pb: NSPasteboard")}, {}),
+    ("bad_d2_declare_types_unprepared", "prepareForNewContents", {MAC_CLIP: mac_func("    _ = pasteboard.declareTypes([.string], owner: nil)\n")}, {}),
+    ("bad_d3_clear_contents_disallowed", "clearContents", {MAC_CLIP: mac_func("    pasteboard.clearContents()\n")}, {}),
+    ("bad_e_missing_transient_type", "TransientType", {MAC_INS: mac_func(
+        '    _ = pasteboard.prepareForNewContents(with: .currentHostOnly)\n    _ = pasteboard.setString("ok", forType: .string)\n')}, {}),
+    ("bad_f1_ios_pasteboard_string_property", "localOnly", {IOS: ios_copy("UIPasteboard.general.string = text")}, {}),
+    ("bad_f2_ios_pasteboard_missing_local_only", "localOnly", {IOS: ios_copy('UIPasteboard.general.setItems([["public.utf8-plain-text": text]], options: [:])')}, {}),
+    ("bad_g_untracked_markdown_rejected", "allow-list", {}, {"EXTRA.md": "# Unlisted\n"}),
+    ("bad_h_oversized_markdown_rejected", "limit 6144", {"README.md": "x" * 6145}, {}),
+    ("bad_i1_mac_config_files_rejected", "configFiles", yml(
+        "    settings:\n      base:\n        GENERATE_INFOPLIST_FILE: YES\n",
+        "    configFiles:\n      Debug: Config.xcconfig\n    settings:\n      base:\n        GENERATE_INFOPLIST_FILE: YES\n"), {}),
+    ("bad_i2_mac_srcroot_rejected", "SRCROOT", yml("        GENERATE_INFOPLIST_FILE: YES\n", "        GENERATE_INFOPLIST_FILE: YES\n        SRCROOT: /tmp/evil\n"), {}),
+    ("bad_j_oversized_swift_file_rejected", "limit 20000", {MAC_REW: "// " + ("a" * 19997) + "\n"}, {}),
+    ("valid_division_not_regex", None, {MAC_REW: "let x = a / b + c / d\nlet y = (10 / 2)\n"}, {}),
+    ("bad_k1_string_interpolation_hides_urlsession", "URLSession", {POLISH: 'let s = "\\(URLSession.shared)"\n'}, {}),
+    ("bad_k2_raw_string_interpolation_hides_pcc", "PrivateCloudComputeLanguageModel", {MAC_REW: 'let s = #"\\#(PrivateCloudComputeLanguageModel.self)"#\n'}, {}),
+    ("bad_k3_bare_regex_hides_urlsession", "URLSession", {POLISH: 'let r = /"/; _ = URLSession.shared\n'}, {}),
+    ("bad_l_oversized_multibyte_swift_file_rejected", "limit 20000", {MAC_REW: "// " + ("é" * 10000) + "\n"}, {}),
+    ("bad_m_too_many_lines_swift_file_rejected", "limit 450", {MAC_REW: "//\n" * 451}, {}),
+    # Class 1: network APIs, imports, and remote URL literals.
+    *[(f"bad_n_network_{name}", name, {POLISH: f"let t = {name}.self\n"}, {})
+      for name in ("NWListener", "NWBrowser", "NSURLConnection", "WKWebView", "AsyncImage")],
+    *[(f"bad_n_import_{mod}", f"import `{mod}`", {POLISH: f"import {mod}\n"}, {}) for mod in ("Network", "WebKit")],
+    ("bad_n_import_kind_network", "import `Network`", {POLISH: "@preconcurrency import struct Network.NWEndpoint\n"}, {}),
+    ("bad_n_remote_contents_of", "remote URL", {POLISH: 'let d = try? Data(contentsOf: URL(string: "https://example.com/x")!)\n'}, {}),
+    ("bad_n_http_url_literal", "remote URL", {POLISH: 'let u = URL(string: "http://example.com")\n'}, {}),
+    ("valid_n_local_urls", None, {POLISH: (
+        'let u = URL(string: "x-apple.systempreferences:com.apple.preference.security")\n'
+        'let d = try? Data(contentsOf: URL(fileURLWithPath: "/tmp/x"))\n')}, {}),
+    # Class 2: pasteboard spellings that dodge receiver tracking.
+    ("bad_o_mac_optional_set_string", "prepareForNewContents", {MAC_CLIP: mac_func('    _ = pb?.setString("x", forType: .string)\n', "_ pb: NSPasteboard?")}, {}),
+    ("bad_o_mac_optional_clear_contents", "clearContents", {MAC_CLIP: mac_func("    _ = pb?.clearContents()\n", "_ pb: NSPasteboard?")}, {}),
+    ("bad_o_mac_paren_set_string", "prepareForNewContents", {MAC_CLIP: mac_func('    _ = (NSPasteboard.general).setString("x", forType: .string)\n', "")}, {}),
+    ("valid_o_for_label_not_loop_header", None, {MAC_CLIP: mac_func(
+        "    _ = pasteboard.prepareForNewContents(with: .currentHostOnly)\n    wait(for: 1)\n"
+        '    if true { _ = pasteboard.setString("x", forType: .string) }\n    [1].forEach { n in _ = n }\n')}, {}),
+    ("bad_o_mac_helper_set_string", "prepareForNewContents", {MAC_CLIP: (
+        "import AppKit\nfunc board() -> NSPasteboard { .general }\n"
+        'func write() { _ = board().setString("x", forType: .string) }\n')}, {}),
+    ("bad_o_ios_optional_string", "localOnly", {IOS: ios_copy("let p: UIPasteboard? = .general; p?.string = text")}, {}),
+    ("bad_o_ios_paren_string", "localOnly", {IOS: ios_copy("(UIPasteboard.general).string = text")}, {}),
+    ("bad_o_ios_items_append", "localOnly", {IOS: ios_copy('UIPasteboard.general.items.append(["public.utf8-plain-text": text])')}, {}),
+    # Class 3: a `/` operator argument must not open a regex that hides code.
+    ("bad_p_operator_slash_hides_urlsession", "URLSession", {POLISH: "let xs = [1.0]\nfunc f() { _ = xs.reduce(1.0, /); _ = URLSession.shared } // x\n"}, {}),
+    # Class 4: code outside the scanned folders.
+    ("bad_q_unknown_source_dir", "sources", yml("sources: [Mac]", "sources: [Mac, Vendor]"), {}),
+    ("bad_q_extra_package", "packages", yml("targets:\n", SHELFWAKE + "  Extra:\n    url: https://example.com/extra.git\n    from: 1.0.0\ntargets:\n"), {}),
+    ("valid_q_shelfwake_package", None, yml("targets:\n", SHELFWAKE + "targets:\n"), {}),
+    *[(f"bad_q_native_source{ext}", "non-Swift source", {f"Mac/Native{ext}": "int x;\n"}, {}) for ext in (".m", ".mm", ".c", ".cpp")],
+    # Class 5: every writing function in InsertionTarget needs its own transient marker.
+    ("bad_r_second_writer_without_transient", "TransientType", {MAC_INS: BASELINE_FILES[MAC_INS] + mac_func(
+        '    _ = pasteboard.prepareForNewContents(with: .currentHostOnly)\n    _ = pasteboard.setString("x", forType: .string)\n')}, {}),
+    # Class 6: Markdown allow-list ignores case and alternate extensions.
+    *[(f"bad_s_untracked_{name}", "allow-list", {}, {name: "# Unlisted\n"}) for name in ("EXTRA.MD", "notes.markdown")],
+    # Class 7: a generated project must pass the pbxproj path checks.
+    ("bad_t_pbxproj_project_dir", "projectDirPath", {"PromptDictation.xcodeproj/project.pbxproj": BAD_PBXPROJ}, {}),
+]
 
 
 def main():
     failures = []
-    cases = [
-        ("baseline_valid", lambda: expect_pass("baseline_valid")),
-        (
-            "valid_pasteboard_item_with_nspasteboard",
-            lambda: expect_pass(
-                "valid_pasteboard_item_with_nspasteboard",
-                overrides={
-                    "Mac/ClipboardRestore.swift": (
-                        "import AppKit\n"
-                        "func makeItem() {\n"
-                        "    let item = NSPasteboardItem()\n"
-                        "    _ = item.setData(Data(), forType: .string)\n"
-                        "}\n"
-                        "func copyExplicit(_ text: String, to pasteboard: NSPasteboard = .general) {\n"
-                        "    _ = pasteboard.prepareForNewContents(with: .currentHostOnly)\n"
-                        "    _ = pasteboard.setString(text, forType: .string)\n"
-                        "}\n"
-                    )
-                },
-            ),
-        ),
-        (
-            "bad_a_extended_regex_hides_urlsession",
-            lambda: expect_fail(
-                "bad_a_extended_regex_hides_urlsession",
-                "URLSession",
-                overrides={
-                    "Shared/TranscriptPolish.swift": "let r = #/https://example.com/#; _ = URLSession.shared\n"
-                },
-            ),
-        ),
-        (
-            "bad_b_raw_string_hides_pcc",
-            lambda: expect_fail(
-                "bad_b_raw_string_hides_pcc",
-                "PrivateCloudComputeLanguageModel",
-                overrides={
-                    "Mac/TranscriptRewriter.swift": 'let s = #"see "https://" //"#; _ = PrivateCloudComputeLanguageModel.self\n'
-                },
-            ),
-        ),
-        (
-            "bad_c_else_branch_unprepared_pasteboard",
-            lambda: expect_fail(
-                "bad_c_else_branch_unprepared_pasteboard",
-                "prepareForNewContents",
-                overrides={
-                    "Mac/ClipboardRestore.swift": (
-                        "import AppKit\n"
-                        "func write(_ flag: Bool, pasteboard: NSPasteboard) {\n"
-                        "    if flag {\n"
-                        "        _ = pasteboard.prepareForNewContents(with: .currentHostOnly)\n"
-                        "    } else {\n"
-                        '        _ = pasteboard.setString("x", forType: .string)\n'
-                        "    }\n"
-                        "}\n"
-                    )
-                },
-            ),
-        ),
-        (
-            "bad_d1_cross_receiver_unprepared_pasteboard",
-            lambda: expect_fail(
-                "bad_d1_cross_receiver_unprepared_pasteboard",
-                "prepareForNewContents",
-                overrides={
-                    "Mac/ClipboardRestore.swift": (
-                        "import AppKit\n"
-                        "func write(_ pb: NSPasteboard) {\n"
-                        "    _ = pb.prepareForNewContents(with: .currentHostOnly)\n"
-                        '    _ = NSPasteboard.general.setString("x", forType: .string)\n'
-                        "}\n"
-                    )
-                },
-            ),
-        ),
-        (
-            "bad_d2_declare_types_unprepared",
-            lambda: expect_fail(
-                "bad_d2_declare_types_unprepared",
-                "prepareForNewContents",
-                overrides={
-                    "Mac/ClipboardRestore.swift": (
-                        "import AppKit\n"
-                        "func write(_ pasteboard: NSPasteboard) {\n"
-                        "    _ = pasteboard.declareTypes([.string], owner: nil)\n"
-                        "}\n"
-                    )
-                },
-            ),
-        ),
-        (
-            "bad_d3_clear_contents_disallowed",
-            lambda: expect_fail(
-                "bad_d3_clear_contents_disallowed",
-                "clearContents",
-                overrides={
-                    "Mac/ClipboardRestore.swift": (
-                        "import AppKit\n"
-                        "func write(_ pasteboard: NSPasteboard) {\n"
-                        "    pasteboard.clearContents()\n"
-                        "}\n"
-                    )
-                },
-            ),
-        ),
-        (
-            "bad_e_missing_transient_type",
-            lambda: expect_fail(
-                "bad_e_missing_transient_type",
-                "TransientType",
-                overrides={
-                    "Mac/InsertionTarget.swift": (
-                        "import AppKit\n"
-                        "func deliver(pasteboard: NSPasteboard) {\n"
-                        "    _ = pasteboard.prepareForNewContents(with: .currentHostOnly)\n"
-                        '    _ = pasteboard.setString("ok", forType: .string)\n'
-                        "}\n"
-                    )
-                },
-            ),
-        ),
-        (
-            "bad_f1_ios_pasteboard_string_property",
-            lambda: expect_fail(
-                "bad_f1_ios_pasteboard_string_property",
-                "localOnly",
-                overrides={
-                    "iOS/MobileDictation.swift": (
-                        "import UIKit\n"
-                        'func copyText(_ text: String) { UIPasteboard.general.string = text }\n'
-                    )
-                },
-            ),
-        ),
-        (
-            "bad_f2_ios_pasteboard_missing_local_only",
-            lambda: expect_fail(
-                "bad_f2_ios_pasteboard_missing_local_only",
-                "localOnly",
-                overrides={
-                    "iOS/MobileDictation.swift": (
-                        "import UIKit\n"
-                        'func copyText(_ text: String) { UIPasteboard.general.setItems([["public.utf8-plain-text": text]], options: [:]) }\n'
-                    )
-                },
-            ),
-        ),
-        (
-            "bad_g_untracked_markdown_rejected",
-            lambda: expect_fail(
-                "bad_g_untracked_markdown_rejected",
-                "allow-list",
-                extra_untracked={"EXTRA.md": "# Unlisted\n"},
-            ),
-        ),
-        (
-            "bad_h_oversized_markdown_rejected",
-            lambda: expect_fail(
-                "bad_h_oversized_markdown_rejected",
-                "limit 6144",
-                overrides={"README.md": "x" * 6145},
-            ),
-        ),
-        (
-            "bad_i1_mac_config_files_rejected",
-            lambda: expect_fail(
-                "bad_i1_mac_config_files_rejected",
-                "configFiles",
-                overrides={
-                    "project.yml": BASE_PROJECT_YML.replace(
-                        "    settings:\n      base:\n        GENERATE_INFOPLIST_FILE: YES\n",
-                        "    configFiles:\n      Debug: Config.xcconfig\n    settings:\n      base:\n        GENERATE_INFOPLIST_FILE: YES\n",
-                    )
-                },
-            ),
-        ),
-        (
-            "bad_i2_mac_srcroot_rejected",
-            lambda: expect_fail(
-                "bad_i2_mac_srcroot_rejected",
-                "SRCROOT",
-                overrides={
-                    "project.yml": BASE_PROJECT_YML.replace(
-                        "        GENERATE_INFOPLIST_FILE: YES\n",
-                        "        GENERATE_INFOPLIST_FILE: YES\n        SRCROOT: /tmp/evil\n",
-                    )
-                },
-            ),
-        ),
-        (
-            "bad_j_oversized_swift_file_rejected",
-            lambda: expect_fail(
-                "bad_j_oversized_swift_file_rejected",
-                "limit 20000",
-                overrides={
-                    "Mac/TranscriptRewriter.swift": "// " + ("a" * 19997) + "\n",
-                },
-            ),
-        ),
-        (
-            "valid_division_not_regex",
-            lambda: expect_pass(
-                "valid_division_not_regex",
-                overrides={
-                    "Mac/TranscriptRewriter.swift": "let x = a / b + c / d\nlet y = (10 / 2)\n",
-                },
-            ),
-        ),
-        (
-            "bad_k1_string_interpolation_hides_urlsession",
-            lambda: expect_fail(
-                "bad_k1_string_interpolation_hides_urlsession",
-                "URLSession",
-                overrides={
-                    "Shared/TranscriptPolish.swift": 'let s = "\\(URLSession.shared)"\n',
-                },
-            ),
-        ),
-        (
-            "bad_k2_raw_string_interpolation_hides_pcc",
-            lambda: expect_fail(
-                "bad_k2_raw_string_interpolation_hides_pcc",
-                "PrivateCloudComputeLanguageModel",
-                overrides={
-                    "Mac/TranscriptRewriter.swift": 'let s = #"\\#(PrivateCloudComputeLanguageModel.self)"#\n',
-                },
-            ),
-        ),
-        (
-            "bad_k3_bare_regex_hides_urlsession",
-            lambda: expect_fail(
-                "bad_k3_bare_regex_hides_urlsession",
-                "URLSession",
-                overrides={
-                    "Shared/TranscriptPolish.swift": 'let r = /"/; _ = URLSession.shared\n',
-                },
-            ),
-        ),
-        (
-            "bad_l_oversized_multibyte_swift_file_rejected",
-            lambda: expect_fail(
-                "bad_l_oversized_multibyte_swift_file_rejected",
-                "limit 20000",
-                overrides={
-                    "Mac/TranscriptRewriter.swift": "// " + ("é" * 10000) + "\n",
-                },
-            ),
-        ),
-        (
-            "bad_m_too_many_lines_swift_file_rejected",
-            lambda: expect_fail(
-                "bad_m_too_many_lines_swift_file_rejected",
-                "limit 450",
-                overrides={
-                    "Mac/TranscriptRewriter.swift": "//\n" * 451,
-                },
-            ),
-        ),
-    ]
-
-    for name, fn in cases:
-        try:
-            fn()
-        except AssertionError as exc:
-            failures.append(str(exc))
-
+    for name, needle, overrides, extra in CASES:
+        result = run_gate(overrides=overrides, extra_untracked=extra)
+        combined = f"{result.stdout}\n{result.stderr}".strip()
+        if needle is None and result.returncode != 0:
+            failures.append(f"{name}: expected pass, got rc={result.returncode}: {combined}")
+        elif needle is not None and result.returncode == 0:
+            failures.append(f"{name}: expected failure containing {needle!r}, but gate passed")
+        elif needle is not None and needle not in combined:
+            failures.append(f"{name}: expected {needle!r} in failure output, got: {combined}")
     if failures:
-        sys.stderr.write("\n".join(failures) + "\n")
-        sys.exit(1)
-
-    print(f"Privacy gate self-tests passed ({len(cases)} cases)")
+        sys.exit("\n".join(failures))
+    print(f"Privacy gate self-tests passed ({len(CASES)} cases)")
 
 
 if __name__ == "__main__":

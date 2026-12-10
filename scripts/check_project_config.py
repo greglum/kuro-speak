@@ -5,6 +5,12 @@ import sys
 from pathlib import Path
 from xml.parsers.expat import ExpatError
 
+# The privacy gate scans these folders; app code must come only from them, as Swift.
+SCANNED_DIRS = ("Shared", "Mac", "iOS", "Keyboard")
+NATIVE_SUFFIXES = {".m", ".mm", ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".s"}
+TOP_LEVEL_KEYS = {"name", "options", "settings", "packages", "targets", "schemes"}
+SHELFWAKE_URL = "https://github.com/greglum/shelfwake.git"
+
 
 def check(group, fail):
     # Use macOS's YAML parser for values and key locations.
@@ -196,8 +202,37 @@ end
         if val is not None:
             fail(yaml_path, line, f"{cfg_key} is not allowed")
 
+    for key in project:
+        if key not in TOP_LEVEL_KEYS:
+            fail(yaml_path, project_value(key)[1], f"top-level key {key!r} is not allowed")
+    packages, line = project_value("packages")
+    if packages is not None and (
+        not isinstance(packages, dict) or set(packages) != {"Shelfwake"}
+        or not isinstance(packages["Shelfwake"], dict) or packages["Shelfwake"].get("url") != SHELFWAKE_URL
+    ):
+        fail(yaml_path, line, f"packages must contain only Shelfwake from {SHELFWAKE_URL}")
+    targets, line = project_value("targets")
+    if not isinstance(targets, dict):
+        fail(yaml_path, line, "targets must be a mapping")
+    for name, target in targets.items():
+        sources, line = project_value(f"targets/{name}/sources")
+        for source in sources if isinstance(sources, list) else [sources]:
+            path = Path(source) if type(source) is str else None
+            if path is None or "$" in source or path.is_absolute() or ".." in path.parts or path.as_posix() != source or path.parts[0] not in SCANNED_DIRS:
+                fail(yaml_path, line, f"targets/{name}/sources entry {source!r} must be a plain path under {', '.join(SCANNED_DIRS)}")
+        deps, line = project_value(f"targets/{name}/dependencies")
+        for dep in deps or []:
+            if not isinstance(dep, dict) or not (dep.get("package") == "Shelfwake" or dep.get("target") in targets) or {"package", "target"} <= set(dep):
+                fail(yaml_path, line, f"targets/{name}/dependencies entry {dep!r} must be package Shelfwake or a project target")
+    for rel_dir in SCANNED_DIRS:
+        for path in sorted(Path(rel_dir).rglob("*")):
+            if path.suffix.lower() in NATIVE_SUFFIXES:
+                fail(path, 1, "non-Swift source is not scanned by the privacy gate; write it in Swift")
+
     pbxproj_path = Path("PromptDictation.xcodeproj/project.pbxproj")
     require_generated = pbxproj_path.is_file()
+    if not require_generated:
+        print(f"note: {pbxproj_path} not found; skipped generated project and plist checks (run xcodegen to check them)")
     info_paths = {}
     pbx_expected = {}
     for target in ("Mobile", "Keyboard"):

@@ -19,7 +19,7 @@ Version 1.0.0 uses Swift 6 and the `Shelfwake` package (`project.yml`) for `Prom
 
 ## Privacy boundaries
 
-- Audio and transcripts stay on-device with `SpeechAnalyzer` and `SpeechTranscriber`. Apple may download language assets through `AssetInventory`. The app targets use no network client. The local source gate rejects `URLSession`, `NWConnection`, `CFNetwork`, `Alamofire`, and `PrivateCloudComputeLanguageModel`.
+- Audio and transcripts stay on-device with `SpeechAnalyzer` and `SpeechTranscriber`. Apple may download language assets through `AssetInventory`. The app targets use no network client. The local source gate rejects the network APIs listed in `scripts/check-config-and-privacy.py`.
 - History stays in memory by default. Opt-in Mac persistence writes `history.json` in Application Support. The directory is set to `0o700`, the file to `0o600`, and both to `isExcludedFromBackup`. Turning persistence off removes the file, with best-effort blanking if deletion fails.
 - Pasteboard snapshots bail out on transient, concealed, auto-generated, promise, unsupported or oversized items, or reads that need permission. Paste can still proceed. Automatic paste writes a transient, host-only item and restores only if the change count still matches. Explicit Copy uses `ClipboardRestore.copyExplicit`. Companion copy uses `.localOnly`.
 - `TranscriptRewriter` uses Apple's on-device Foundation Models only when enabled and available. `RewriteGuard` compares the exact normalized word sequence and checks that protected technical tokens and applicable vocabulary are present verbatim. On rejection, the deterministic polish result is kept.
