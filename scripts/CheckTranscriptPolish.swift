@@ -85,6 +85,7 @@ func runTranscriptPolishChecks() throws {
     let capitals: TranscriptPolish.Options = .init(capitalizeSentences: true)
     try expect("use a tool, e.g. the linter. apples vs. oranges. mail greg@example.com. greg@example.com works.",
                "Use a tool, e.g. the linter. Apples vs. oranges. Mail greg@example.com. greg@example.com works.", options: capitals)
+    try expect("support mail support@example.com", "help mail support@example.com", options: .init(rules: [.init(trigger: "support", replacement: "help")]))
     try expect("hello new line world", "hello\nworld", options: .init(rules: [.init(trigger: "new line", replacement: "\n", isSnippet: true)]))
     try expect("Um... I think so. Um… yes.", "I think so. yes.", options: .init(removeFillers: true))
     try expect("review this. send it! ready? yes", "Review this. Send it! Ready? Yes", options: capitals)

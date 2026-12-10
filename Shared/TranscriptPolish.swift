@@ -49,9 +49,10 @@ enum TranscriptPolish {
         }.sorted { $0.trigger.count > $1.trigger.count }
         guard !rules.isEmpty || options.removeFillers || options.capitalizeSentences else { return source }
 
-        // Backtick runs, links, paths, and technical tokens are indivisible.
+        // Backtick runs, email addresses, links, paths, and technical tokens are indivisible.
         let tokens = source.matches(of: #/
             (?<ticks>\x60+)(?!\x60)(?:[^\x60]|\x60+(?!\x60))*?(?:\k<ticks>(?!\x60)|\z)
+            | [\w.+-]+@\w+(?:[.-]\w+)+
             | (?:[A-Za-z][A-Za-z0-9+.-]*://|www\.)[^\s\x60<>"“”]*[^\s\x60<>"“”'’.,!?;:)\]}]
             | (?:[\w.~-]+[/\\]|/|[A-Za-z]:\\)(?:[^\s\x60<>"“”]*[^\s\x60<>"“”'’.,!?;:)\]}])?
             | \w+(?:\.\w+)+
