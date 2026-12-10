@@ -63,9 +63,16 @@ func runTranscriptPolishChecks() throws {
         ("(um, hello)", "(hello)"),
         ("\"um, hello\"", "\"hello\""),
         ("run --mode=um --out=/tmp/um", "run --mode=um --out=/tmp/um"),
+        ("I went to the ER yesterday", "I went to the ER yesterday"),
+        ("UM, UH and ERM stay. Um, erm go", "UM, UH and ERM stay. go"),
     ] {
         try expect(source, expected, options: fillers)
     }
+
+    let emptyRule = TranscriptPolish.Options(rules: [.init(trigger: "like", replacement: "")])
+    try expect("I like pizza", "I pizza", options: emptyRule)
+    try expect("I like, you know", "I you know", options: emptyRule)
+    try expect("Pizza, like.", "Pizza.", options: emptyRule)
 
     let fillersAndCapitals = TranscriptPolish.Options(removeFillers: true, capitalizeSentences: true)
     try expect("Um, hello", "Hello", options: fillersAndCapitals)

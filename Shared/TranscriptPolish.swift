@@ -61,7 +61,10 @@ enum TranscriptPolish {
                     if let last = rule.replacement.last(where: { !$0.isWhitespace }) {
                         sentenceStart = ".!?".contains(last)
                     }
-                    cursor = end
+                    cursor = rule.replacement.isEmpty ? skipFillerSeparator(
+                        in: source, from: end, result: &result,
+                        sentenceStart: sentenceStart, openingDelimiters: openingDelimiters
+                    ) : end
                     continue transcript
                 }
             }
@@ -69,7 +72,8 @@ enum TranscriptPolish {
             if let token = nextToken, token.range.contains(cursor) {
                 cursor = token.range.upperBound
                 if let word = token.output.word {
-                    if options.removeFillers && fillers.contains(word.lowercased()) {
+                    // All-caps matches are acronyms such as ER, not fillers.
+                    if options.removeFillers && fillers.contains(word.lowercased()) && word != word.uppercased() {
                         cursor = skipFillerSeparator(
                             in: source, from: cursor, result: &result,
                             sentenceStart: sentenceStart, openingDelimiters: openingDelimiters

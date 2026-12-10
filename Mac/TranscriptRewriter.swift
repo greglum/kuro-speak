@@ -3,19 +3,23 @@ import FoundationModels
 
 /// Decides whether a model rewrite may replace the original transcript. The rewrite must keep
 /// the exact word sequence (so a dropped "not" can never slip through) and every technical
-/// token verbatim. Only punctuation and capitalization may change.
+/// token verbatim. Only punctuation and capitalization may change. Multiline text is never
+/// rewritten, because the model can flatten its line structure.
 enum RewriteGuard {
     static func normalizedTokens(_ text: String) -> [String] {
         text.lowercased().split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(String.init)
     }
 
-    /// Whitespace tokens that look technical: digits, paths, snake_case, backticks, URLs, or
-    /// internal capitals such as camelCase. Edge punctuation is trimmed, except `_`, `/` and `\`.
+    /// Whitespace tokens that look technical: digits, flags, paths, dotted names, snake_case,
+    /// backticks, URLs, or internal capitals such as camelCase. Only wrapping quotes, brackets,
+    /// and trailing sentence punctuation are trimmed.
     static func extractProtectedTokens(_ text: String) -> [String] {
         text.split(whereSeparator: \.isWhitespace).compactMap { piece in
             let trimmed = trimEdgePunctuation(piece)
             guard !trimmed.isEmpty else { return nil }
             let isProtected = trimmed.contains(where: { $0.isNumber || "/\\_`".contains($0) })
+                || trimmed.hasPrefix("-")
+                || trimmed.contains(#/\w\.\w/#)
                 || trimmed.contains("://")
                 || trimmed.dropFirst().contains(where: \.isUppercase)
             return isProtected ? String(trimmed) : nil
@@ -24,16 +28,16 @@ enum RewriteGuard {
 
     static func accept(original: String, rewritten: String, customVocabulary: [String] = []) -> Bool {
         let candidate = rewritten.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !candidate.isEmpty, normalizedTokens(original) == normalizedTokens(candidate) else { return false }
+        guard !original.contains(where: \.isNewline), !candidate.isEmpty,
+              normalizedTokens(original) == normalizedTokens(candidate) else { return false }
         let vocabulary = customVocabulary.filter { !$0.isEmpty && original.contains($0) }
         return (extractProtectedTokens(original) + vocabulary).allSatisfy { candidate.contains($0) }
     }
 
     private static func trimEdgePunctuation(_ token: Substring) -> Substring {
-        func isEdge(_ character: Character) -> Bool { character.isPunctuation && !"_/\\".contains(character) }
         var result = token
-        while let first = result.first, isEdge(first) { result.removeFirst() }
-        while let last = result.last, isEdge(last) { result.removeLast() }
+        while let first = result.first, "\"'“‘([{".contains(first) { result.removeFirst() }
+        while let last = result.last, ".,!?;:…\"'”’)]}".contains(last) { result.removeLast() }
         return result
     }
 }
@@ -73,7 +77,8 @@ actor TranscriptRewriter {
         _ text: String, customVocabulary: [String] = [], timeout: Duration = .milliseconds(1500)
     ) async -> String {
         let wordCount = text.split(whereSeparator: \.isWhitespace).count
-        guard Self.isAvailable, wordCount > 0, wordCount <= Self.maximumWords, !Task.isCancelled else { return text }
+        guard Self.isAvailable, wordCount > 0, wordCount <= Self.maximumWords, !Task.isCancelled,
+              !text.contains(where: \.isNewline) else { return text }
         // A session keeps its transcript, so each rewrite takes a fresh one to stay inside the
         // context window and never carry one dictation into the next.
         let session = preparedSession ?? Self.makeSession()

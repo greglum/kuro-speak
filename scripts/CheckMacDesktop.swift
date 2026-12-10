@@ -202,31 +202,28 @@ struct FixtureFailure: LocalizedError {
     }
 
     private static func checkRewrite() throws {
-        let original = "do not change src/main.swift"
-        try require(RewriteGuard.accept(original: original, rewritten: "Do not change src/main.swift."), "Accept punctuation and casing cleanup")
-        try require(!RewriteGuard.accept(original: original, rewritten: "Do change src/main.swift."), "Reject dropped negation")
-        try require(!RewriteGuard.accept(original: original, rewritten: "Do not change src/Main.swift."), "Preserve technical token casing")
-        try require(
-            RewriteGuard.accept(original: "use KuroSpeak now", rewritten: "Use KuroSpeak now.", customVocabulary: ["KuroSpeak"]),
-            "Accept preserved custom vocabulary"
-        )
-        try require(
-            !RewriteGuard.accept(original: "use KuroSpeak now", rewritten: "Use kurospeak now.", customVocabulary: ["KuroSpeak"]),
-            "Reject modified custom vocabulary"
-        )
-        try require(
-            !RewriteGuard.accept(original: "open https://example.com/a_b", rewritten: "Open HTTPS://example.com/a_b."),
-            "Preserve verbatim URL tokens"
-        )
-        try require(
-            RewriteGuard.accept(original: "call parseJSON first", rewritten: "Call parseJSON first."),
-            "Accept preserved camelCase identifier"
-        )
-        try require(
-            !RewriteGuard.accept(original: "call parseJSON first", rewritten: "Call parsejson first."),
-            "Reject changed camelCase identifier"
-        )
-        try require(!RewriteGuard.accept(original: "hello", rewritten: "   \n"), "Reject whitespace-only candidate")
+        let source = "do not change src/main.swift"
+        let url = "open https://example.com/a_b"
+        let cases: [(String, String, [String], Bool)] = [
+            (source, "Do not change src/main.swift.", [], true), (source, "Do change src/main.swift.", [], false),
+            (source, "Do not change src/Main.swift.", [], false),
+            ("use KuroSpeak now", "Use KuroSpeak now.", ["KuroSpeak"], true),
+            ("use KuroSpeak now", "Use kurospeak now.", ["KuroSpeak"], false),
+            (url, "Open HTTPS://example.com/a_b.", [], false),
+            ("call parseJSON first", "Call parseJSON first.", [], true),
+            ("call parseJSON first", "Call parsejson first.", [], false), ("hello", "   \n", [], false),
+            ("hello world how are you", "Hello world, how are you?", [], true),
+            ("say hello world.", "Say \"hello world.\"", [], true),
+            ("git push --force", "Git push force.", [], false), ("it was -5 degrees", "It was 5 degrees.", [], false),
+            ("5%", "5", [], false), ("open main.swift", "Open Main.swift.", [], false),
+            ("if ready:\n    run()", "If ready run.", [], false), ("Best,\nGreg.", "best, greg.", [], false),
+        ]
+        for (original, rewritten, vocabulary, expected) in cases {
+            try require(
+                RewriteGuard.accept(original: original, rewritten: rewritten, customVocabulary: vocabulary) == expected,
+                "Unexpected rewrite decision: \(original.debugDescription) -> \(rewritten.debugDescription)"
+            )
+        }
     }
 
     static func waitUntil(_ message: String, condition: () -> Bool) async throws {
