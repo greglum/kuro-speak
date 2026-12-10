@@ -203,7 +203,9 @@ final class MacDictationSession {
         }
         try Task.checkCancellation()
         let text = await polishAndRewrite(
-            raw, rules: settings.dictionaryRules, removeFillers: settings.removeFillers,
+            raw, rules: settings.dictionaryRules,
+            // The filler list is English; "um" and "er" are real words in German and Portuguese.
+            removeFillers: settings.removeFillers && settings.localeIdentifier.hasPrefix("en"),
             capitalizeSentences: settings.capitalizeSentences,
             // A shell command must arrive exactly as spoken, so terminals skip the model rewrite.
             aiCleanupEnabled: settings.experimentalAICleanupEnabled && target?.kind != .pasteOnly(isTerminal: true)

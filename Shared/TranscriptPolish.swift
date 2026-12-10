@@ -60,7 +60,7 @@ enum TranscriptPolish {
             | (?<word>\w+(?:[-'’]\w+)*)
             /#)
         let fillers: Set<String> = ["um", "umm", "uh", "uhh", "er", "erm"]
-        let openingDelimiters = "\"'“‘([{"
+        let openingDelimiters = "\"'“‘([{¿¡"
         var result = ""
         var cursor = source.startIndex
         var tokenIndex = 0
@@ -81,13 +81,17 @@ enum TranscriptPolish {
                        followingToken.range.lowerBound < end {
                         continue
                     }
+                    // Spoken spaces around a line break would indent or trail the line.
+                    if rule.replacement.first?.isNewline == true {
+                        while result.last == " " { result.removeLast() }
+                    }
                     result += rule.replacement
                     if let last = rule.replacement.last(where: { !$0.isWhitespace }) {
                         sentenceStart = ".!?".contains(last)
                     }
                     cursor = end
                     // A deleted word must not leave two spaces behind.
-                    if rule.replacement.isEmpty, result.last?.isWhitespace ?? true {
+                    if rule.replacement.isEmpty ? (result.last?.isWhitespace ?? true) : rule.replacement.last?.isNewline == true {
                         while cursor < source.endIndex, source[cursor] == " " { cursor = source.index(after: cursor) }
                     }
                     continue transcript
@@ -105,7 +109,7 @@ enum TranscriptPolish {
                         )
                         continue
                     }
-                    if options.capitalizeSentences && sentenceStart,
+                    if options.capitalizeSentences && sentenceStart, !(cursor < source.endIndex && source[cursor] == "@"),
                        let first = word.first, first.isLetter, first.isLowercase,
                        word.allSatisfy({ ($0.isLetter && $0.isLowercase) || $0 == "'" || $0 == "’" }) {
                         result += first.uppercased()
@@ -148,7 +152,9 @@ enum TranscriptPolish {
     }
 
     private static func endsSentence(_ source: String, at index: String.Index) -> Bool {
-        index < source.endIndex && source[index].isWhitespace && ".!?".contains(source[source.index(before: index)])
+        guard index < source.endIndex, source[index].isWhitespace, ".!?".contains(source[source.index(before: index)]) else { return false }
+        let tail = source[..<index].suffix(4).lowercased()
+        return !["e.g.", "i.e.", " vs.", "vs."].contains(tail)
     }
 
     private static func skipFillerSeparator(
@@ -163,7 +169,7 @@ enum TranscriptPolish {
         while next < source.endIndex && source[next].isWhitespace && !source[next].isNewline {
             next = source.index(after: next)
         }
-        if next == source.endIndex || source[next].isNewline || ".,!?;:)]}".contains(source[next]) {
+        if next == source.endIndex || source[next].isNewline || ".,!?…;:)]}".contains(source[next]) {
             while let last = result.last, last.isWhitespace && !last.isNewline {
                 result.removeLast()
             }
@@ -173,8 +179,9 @@ enum TranscriptPolish {
                     result.removeLast()
                 }
             }
-            if sentenceStart, next < source.endIndex, ".!?".contains(source[next]) {
-                return source.index(after: next)
+            // A filler that was the whole sentence takes its end punctuation with it, including "..." and "…".
+            if sentenceStart {
+                while next < source.endIndex, ".!?…".contains(source[next]) { next = source.index(after: next) }
             }
             return next
         }
