@@ -119,7 +119,7 @@ final class MacSettings {
         }
     }
 
-    var launchAtLoginEnabled: Bool { SMAppService.mainApp.status == .enabled }
+    var launchAtLoginStatus: SMAppService.Status { SMAppService.mainApp.status }
 
     func setLaunchAtLogin(_ enabled: Bool) throws {
         if enabled {

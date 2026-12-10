@@ -1,4 +1,5 @@
 import Foundation
+import ServiceManagement
 import Shelfwake
 import SwiftUI
 
@@ -26,13 +27,14 @@ struct SettingsView: View {
     let settings: MacSettings
     let history: DictationHistory
     let permissions: PermissionMonitor
+    let onShortcutCapture: @MainActor (Bool) throws -> Void
     let onShortcutChange: @MainActor (DictationShortcut) -> String?
     let onTriggerModeChange: @MainActor (DictationTriggerMode) -> Void
     let onCopyHistory: @MainActor (String) -> Void
     let onOpenOnboarding: @MainActor () -> Void
 
     @State private var selection: SettingsSection? = .general
-    @State private var launchAtLogin = false
+    @State private var loginStatus: SMAppService.Status = .notRegistered
     @State private var launchAtLoginError: String?
     @State private var inputDevices: [AudioInputDevice] = []
     @State private var locales: [SpeechLocaleInfo] = []
@@ -59,7 +61,12 @@ struct SettingsView: View {
         }
         .shelfwakeTint()
         .frame(minWidth: 680, minHeight: 460)
-        .onAppear { launchAtLogin = settings.launchAtLoginEnabled; permissions.startMonitoring() }
+        .onAppear { loginStatus = settings.launchAtLoginStatus; permissions.startMonitoring() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            let status = settings.launchAtLoginStatus
+            if status != loginStatus { launchAtLoginError = nil }
+            loginStatus = status
+        }
         .onDisappear { permissions.stopMonitoring(); cancelLocaleTasks() }
     }
 
@@ -82,16 +89,18 @@ struct SettingsView: View {
             set: { onTriggerModeChange($0) }
         )
         let loginToggle = Binding(
-            get: { launchAtLogin },
+            get: { loginStatus == .enabled || loginStatus == .requiresApproval },
             set: { enabled in
                 do { try settings.setLaunchAtLogin(enabled); launchAtLoginError = nil }
                 catch { launchAtLoginError = error.localizedDescription }
-                launchAtLogin = settings.launchAtLoginEnabled
+                loginStatus = settings.launchAtLoginStatus
             }
         )
         return Form {
             Section("Dictation Shortcut") {
-                LabeledContent("Shortcut") { ShortcutRecorderField(shortcut: shortcut, onChange: onShortcutChange) }
+                LabeledContent("Shortcut") {
+                    ShortcutRecorderField(shortcut: shortcut, onCaptureChange: onShortcutCapture, onChange: onShortcutChange)
+                }
                 Picker("Trigger Mode", selection: triggerMode) {
                     Text("Toggle").tag(DictationTriggerMode.toggle)
                     Text("Hold").tag(DictationTriggerMode.hold)
@@ -102,6 +111,11 @@ struct SettingsView: View {
             }
             Section("Behavior") {
                 Toggle("Launch at login", isOn: loginToggle)
+                if loginStatus == .requiresApproval {
+                    Text("Approve Kuro Speak in System Settings → General → Login Items.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button("Open Login Items", action: SMAppService.openSystemSettingsLoginItems)
+                }
                 if let launchAtLoginError { Text(launchAtLoginError).font(.caption).foregroundStyle(KuroDesign.errorTint) }
                 Toggle("Show live transcript in HUD", isOn: $s.showLivePreviewInHUD)
             }

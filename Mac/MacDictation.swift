@@ -14,7 +14,6 @@ final class MacDictation {
         var trigger = Trigger.menu
         var pressStart: TimeInterval?
         var startedAt: ContinuousClock.Instant?
-        var escapeOn = false
         var livePreviewText = ""
     }
 
@@ -29,7 +28,7 @@ final class MacDictation {
     private var phase = Phase.idle
     private var showsFailure = false
     private(set) var status = "Ready"
-    private(set) var pendingText: String?
+    private var pendingDelivery: MacDictationSession.DeliveryResult?
     private(set) var shortcutError: String?
 
     @ObservationIgnored private var active = ActiveContext()
@@ -39,6 +38,7 @@ final class MacDictation {
     var accessibilityEnabled: Bool { permissions.accessibilityGranted }
     var microphoneDenied: Bool { permissions.microphone == .denied || permissions.microphone == .restricted }
     var shortcutDisplay: String { shortcut.displayString }
+    var pendingText: String? { pendingDelivery?.text }
     var recentEntries: [DictationHistoryEntry] { Array(history.entries.prefix(5)) }
     var canStart: Bool { phase == .idle && pendingText == nil }
     var isRecording: Bool { if case .recording = phase { true } else { false } }
@@ -93,6 +93,7 @@ final class MacDictation {
         windowHost.present(id: "settings", title: "Kuro Speak Settings", size: .init(width: 680, height: 480), resizable: true) {
             SettingsView(
                 settings: settings, history: history, permissions: permissions,
+                onShortcutCapture: { [weak self] in try self?.setShortcutCaptureActive($0) },
                 onShortcutChange: { [weak self] in self?.updateShortcut($0) },
                 onTriggerModeChange: { [weak self] in self?.updateTriggerMode($0) },
                 onCopyHistory: { [weak self] in self?.copyHistoryText($0) },
@@ -104,6 +105,14 @@ final class MacDictation {
         windowHost.present(id: "onboarding", title: "Welcome to Kuro Speak", size: OnboardingView.windowSize) {
             OnboardingView(settings: settings, permissions: permissions) { [weak self] in self?.windowHost.close(id: "onboarding") }
         }
+    }
+
+    private func setShortcutCaptureActive(_ enabled: Bool) throws {
+        active.pressStart = nil
+        guard let hotKey else { return }
+        do { try hotKey.setShortcutCaptureActive(enabled) }
+        catch { shortcutError = error.localizedDescription; throw error }
+        if !enabled { shortcutError = nil }
     }
 
     func updateShortcut(_ newShortcut: DictationShortcut) -> String? {
@@ -140,15 +149,14 @@ final class MacDictation {
         announce(status)
     }
     func retryInsert() {
-        guard phase == .idle, let text = pendingText else { return }
-        clearFailure()
-        let missing = MacDictationSession.noTargetMessage(accessibilityEnabled: accessibilityEnabled)
-        guard let target = InsertionTarget.current() else {
-            retainPending(text, missing)
-            announce(missing)
+        guard phase == .idle, let pendingDelivery else { return }
+        if pendingDelivery.requiresManualPaste {
+            status = pendingDelivery.message
+            announce(status)
             return
         }
-        applyOutcome(MacDictationSession.deliverText(text, to: target, settings: settings, missingMessage: "Transcript ready to copy"), beepOnRecovery: false)
+        clearFailure()
+        applyOutcome(MacDictationSession.retryDelivery(pendingDelivery.text, settings: settings, accessibilityEnabled: accessibilityEnabled), beepOnRecovery: false)
     }
     func cancel(announcing: Bool = true) {
         guard phase != .idle else { return }
@@ -180,7 +188,7 @@ final class MacDictation {
                 ? MacDictationSession.noTargetMessage(accessibilityEnabled: accessibilityEnabled) : nil
             let attempt = UUID()
             phase = .preparing(attempt)
-            active.escapeOn = hotKey?.setEscapeCancelEnabled(true) ?? false
+            hotKey?.setEscapeCancelEnabled(true)
             active.livePreviewText = ""
             status = "Preparing microphone and speech model…"
             hud.update(.preparing(message: status))
@@ -278,7 +286,7 @@ final class MacDictation {
             tasks[.prep] = nil
             phase = .recording(id)
             active.startedAt = .now
-            active.escapeOn = hotKey?.setEscapeCancelEnabled(true) ?? false
+            hotKey?.setEscapeCancelEnabled(true)
             status = session.inputNotice ?? "Recording"
             pushHUD()
             tasks[.hud] = Task { [weak self] in
@@ -300,7 +308,6 @@ final class MacDictation {
 
     private func finish(_ reason: MacDictationSession.FinishReason = .stopped) {
         guard isRecording else { return }
-        active.escapeOn = false
         hotKey?.setEscapeCancelEnabled(false)
         cancelTasks(.limit, .hud)
         active.pressStart = nil
@@ -350,7 +357,7 @@ final class MacDictation {
 
     private func applyOutcome(_ result: MacDictationSession.DeliveryResult, beepOnRecovery: Bool) {
         if result.pending {
-            retainPending(result.text, result.message)
+            retainPending(result)
             if beepOnRecovery { NSSound.beep() }
         } else {
             clearPending(status: result.message)
@@ -363,7 +370,8 @@ final class MacDictation {
         let elapsed = active.startedAt.map { Int($0.duration(to: .now).components.seconds) } ?? 0
         hud.update(.recording(
             elapsedSeconds: max(0, elapsed), limitSeconds: 180, level: session.currentLevel,
-            livePreview: active.livePreviewText, showLivePreview: settings.showLivePreviewInHUD, escapeCancelAvailable: active.escapeOn,
+            livePreview: active.livePreviewText, showLivePreview: settings.showLivePreviewInHUD,
+            escapeCancelAvailable: hotKey?.isEscapeCancelRegistered ?? false,
             inputNotice: session.inputNotice
         ))
     }
@@ -396,14 +404,14 @@ final class MacDictation {
     }
     private func clearPending(status newStatus: String? = nil) {
         cancelTasks(.pending)
-        pendingText = nil
+        pendingDelivery = nil
         if let newStatus { status = newStatus }
     }
-    private func retainPending(_ text: String, _ newStatus: String) {
+    private func retainPending(_ result: MacDictationSession.DeliveryResult) {
         clearFailure()
-        pendingText = text
-        status = newStatus
-        hud.update(.recovery(status: newStatus, preview: text))
+        pendingDelivery = result
+        status = result.message
+        hud.update(.recovery(status: status, preview: result.text))
         after(.pending, .seconds(45)) { d in
             let expired = "Transcript cleared from the Kuro Speak menu after 45 seconds."
             d.clearPending(status: expired)

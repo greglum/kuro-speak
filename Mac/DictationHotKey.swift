@@ -146,11 +146,14 @@ final class DictationHotKey {
     private var escapeRegistration: EventHotKeyRef?
     private var handler: EventHandlerRef?
     private var shortcut: DictationShortcut
+    private var shortcutCaptureActive = false
+    private var wantsEscapeCancel = false
     private let onPress: @MainActor (EventTime) -> Void
     private let onRelease: (@MainActor (EventTime) -> Void)?
     private let onEscape: (@MainActor () -> Void)?
 
     var isRegistered: Bool { registration != nil }
+    var isEscapeCancelRegistered: Bool { escapeRegistration != nil }
 
     init(
         shortcut: DictationShortcut = .defaultShortcut,
@@ -187,6 +190,7 @@ final class DictationHotKey {
                 let kind = GetEventKind(event)
                 let key = Unmanaged<DictationHotKey>.fromOpaque(context).takeUnretainedValue()
                 MainActor.assumeIsolated {
+                    guard !key.shortcutCaptureActive else { return }
                     if hotKeyID.id == DictationHotKey.primaryID {
                         let stamped = GetEventTime(event)
                         let time = stamped > 0 ? stamped : GetCurrentEventTime()
@@ -208,6 +212,24 @@ final class DictationHotKey {
             throw ShortcutUnavailable(message: "Could not register \(shortcut.displayString).")
         }
         registration = registered
+    }
+
+    func setShortcutCaptureActive(_ active: Bool) throws {
+        guard active != shortcutCaptureActive else { return }
+        shortcutCaptureActive = active
+        if active {
+            if let registration {
+                UnregisterEventHotKey(registration)
+                self.registration = nil
+            }
+            unregisterEscape()
+            return
+        }
+        setEscapeCancelEnabled(wantsEscapeCancel)
+        guard let restored = registerHotKey(shortcut.keyCode, shortcut.carbonModifiers, id: Self.primaryID) else {
+            throw ShortcutUnavailable(message: "Could not restore \(shortcut.displayString).")
+        }
+        registration = restored
     }
 
     func updateShortcut(_ newShortcut: DictationShortcut) throws {
@@ -236,22 +258,28 @@ final class DictationHotKey {
 
     @discardableResult
     func setEscapeCancelEnabled(_ enabled: Bool) -> Bool {
+        wantsEscapeCancel = enabled
         if !enabled {
-            if let escapeRegistration {
-                UnregisterEventHotKey(escapeRegistration)
-                self.escapeRegistration = nil
-            }
+            unregisterEscape()
             return true
         }
+        guard !shortcutCaptureActive else { return false }
         if escapeRegistration != nil { return true }
         guard let registered = registerHotKey(UInt32(kVK_Escape), 0, id: Self.escapeID) else { return false }
         escapeRegistration = registered
         return true
     }
 
+    private func unregisterEscape() {
+        if let escapeRegistration {
+            UnregisterEventHotKey(escapeRegistration)
+            self.escapeRegistration = nil
+        }
+    }
+
     isolated deinit {
         if let registration { UnregisterEventHotKey(registration) }
-        if let escapeRegistration { UnregisterEventHotKey(escapeRegistration) }
+        unregisterEscape()
         if let handler { RemoveEventHandler(handler) }
     }
 

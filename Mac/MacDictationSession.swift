@@ -17,6 +17,7 @@ final class MacDictationSession {
         let text: String
         let message: String
         let pending: Bool
+        let requiresManualPaste: Bool
         let beep: Bool
         let label: String
         let appName: String?
@@ -34,6 +35,7 @@ final class MacDictationSession {
     private var cleanupToken: UUID?
 
     static let fallbackInputNotice = "Saved microphone unavailable. Using system default."
+    private static let terminalMultilineMessage = "Kuro Speak only pastes single-line text into terminals. Copy this transcript to paste it manually."
     /// Set at capture start and kept until the next start, so the post-capture announcement can read it.
     private(set) var inputNotice: String?
 
@@ -50,6 +52,12 @@ final class MacDictationSession {
         (accessibilityEnabled ? "Could not target the focused field." : "Enable insertion in other apps to auto-insert.") + " Transcript ready to copy."
     }
 
+    static func retryDelivery(_ text: String, settings: MacSettings, accessibilityEnabled: Bool) -> DeliveryResult {
+        let target = InsertionTarget.current()
+        let message = target == nil ? noTargetMessage(accessibilityEnabled: accessibilityEnabled) : "Transcript ready to copy"
+        return deliverText(text, to: target, settings: settings, missingMessage: message)
+    }
+
     static func deliverText(_ text: String, to target: InsertionTarget?, settings: MacSettings, missingMessage: String) -> DeliveryResult {
         let appName = target.flatMap { NSRunningApplication(processIdentifier: $0.pid)?.localizedName }
         let options = InsertionTarget.DeliveryOptions(
@@ -57,16 +65,19 @@ final class MacDictationSession {
             restoreDelayMs: settings.clipboardRestoreDelayMs
         )
         let outcome = target?.insert(text, options: options) ?? .manualCopy
+        let requiresManualPaste = outcome == .manualCopy && target?.kind == .pasteOnly(isTerminal: true)
+            && (text.contains("\n") || text.contains("\r"))
         let info: (String, Bool, Bool, String) = switch outcome {
         case .inserted: ("Transcript inserted", false, false, "Inserted")
         case .pasteRequested: ("Paste requested. Transcript is on the clipboard.", false, false, "Pasted")
         case .clipboardOnly: ("Destination changed. Transcript is on this Mac’s clipboard.", true, true, "Clipboard")
         case .focusChanged: ("Destination changed. Transcript ready to copy.", true, true, "Focus changed")
         case .clipboardChanged: ("Clipboard changed while recording. Transcript ready to copy.", true, true, "Clipboard changed")
-        case .manualCopy: (missingMessage, true, true, "Ready to copy")
+        case .manualCopy: (requiresManualPaste ? terminalMultilineMessage : missingMessage, true, true, "Ready to copy")
         case .unconfirmed: ("Check the destination before copying the transcript.", true, true, "Unconfirmed")
         }
-        return DeliveryResult(outcome: outcome, text: text, message: info.0, pending: info.1, beep: info.2, label: info.3, appName: appName)
+        return DeliveryResult(outcome: outcome, text: text, message: info.0, pending: info.1,
+                              requiresManualPaste: requiresManualPaste, beep: info.2, label: info.3, appName: appName)
     }
 
     func prewarmIfInstalled(localeIdentifier: String) {
