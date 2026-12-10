@@ -116,7 +116,7 @@ struct SettingsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                     Button("Open Login Items", action: SMAppService.openSystemSettingsLoginItems)
                 }
-                if let launchAtLoginError { Text(launchAtLoginError).font(.caption).foregroundStyle(KuroDesign.errorTint) }
+                if let launchAtLoginError, loginStatus != .requiresApproval { Text(launchAtLoginError).font(.caption).foregroundStyle(KuroDesign.errorTint) }
                 Toggle("Show live transcript in HUD", isOn: $s.showLivePreviewInHUD)
             }
             Section("Setup") { Button("Open Setup Guide", action: onOpenOnboarding) }
