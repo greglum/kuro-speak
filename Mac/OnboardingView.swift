@@ -7,6 +7,7 @@ struct OnboardingView: View {
 
     @Bindable var settings: MacSettings
     let permissions: PermissionMonitor
+    var shortcutError: @MainActor () -> String? = { nil }
     let onComplete: @MainActor () -> Void
 
     @State private var step = Step.permissions
@@ -185,6 +186,9 @@ struct OnboardingView: View {
             GroupBox("Dictation Shortcut") {
                 VStack(alignment: .leading, spacing: 8) {
                     LabeledContent("Current shortcut", value: shortcut)
+                    if let error = shortcutError() {
+                        Text("\(error) Choose another shortcut in Settings.").foregroundStyle(KuroDesign.warningTint)
+                    }
                     Picker("Shortcut behavior", selection: $settings.triggerModeRawValue) {
                         Text("Toggle").tag(DictationTriggerMode.toggle.rawValue)
                         Text("Hold to Talk").tag(DictationTriggerMode.hold.rawValue)
@@ -201,7 +205,10 @@ struct OnboardingView: View {
                     if settings.restoreClipboardAfterPaste {
                         switch permissions.clipboardRestore {
                         case .alwaysAllow: Text("Clipboard access is allowed.").foregroundStyle(.secondary)
-                        case .askOrDefault: Text("Skipped until you allow clipboard access in Settings.").foregroundStyle(.secondary)
+                        case .askOrDefault:
+                            Text("Skipped until you allow clipboard access.").foregroundStyle(.secondary)
+                            Button("Request Access") { permissions.requestClipboardRestoreAccess() }
+                                .accessibilityLabel("Request Clipboard access")
                         case .denied: Text("Clipboard access is denied.").foregroundStyle(KuroDesign.warningTint)
                         }
                     }

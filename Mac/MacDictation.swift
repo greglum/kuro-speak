@@ -104,7 +104,7 @@ final class MacDictation {
     }
     func openOnboarding() {
         windowHost.present(id: "onboarding", title: "Welcome to Kuro Speak", size: OnboardingView.windowSize) {
-            OnboardingView(settings: settings, permissions: permissions) { [weak self] in self?.windowHost.close(id: "onboarding") }
+            OnboardingView(settings: settings, permissions: permissions, shortcutError: { [weak self] in self?.shortcutError }) { [weak self] in self?.windowHost.close(id: "onboarding") }
         }
     }
 
