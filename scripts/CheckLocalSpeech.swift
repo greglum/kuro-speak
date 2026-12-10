@@ -16,10 +16,11 @@ struct CheckLocalSpeech {
         try await LocalSpeech.prepare()
         try await checkEmptyAndSilentRecordings(in: temp)
         let audio = URL(fileURLWithPath: CommandLine.arguments[1])
-        let transcript = try await LocalSpeech.transcribe(audio).text
+        let (transcript, partial) = try await LocalSpeech.transcribe(audio)
         let words = transcript.lowercased().split { !$0.isLetter }
         let expected = "review the blue and green changes in the swift project".split(separator: " ")
-        guard words == expected else {
+        // A clean run must not be marked partial: iOS makes partial text copy-only.
+        guard words == expected, !partial else {
             throw FixtureMismatch(transcript: transcript)
         }
         print("Local speech fixture passed")
