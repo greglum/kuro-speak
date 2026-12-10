@@ -188,7 +188,8 @@ final class DictationHotKey {
                 let key = Unmanaged<DictationHotKey>.fromOpaque(context).takeUnretainedValue()
                 MainActor.assumeIsolated {
                     if hotKeyID.id == DictationHotKey.primaryID {
-                        let time = GetEventTime(event)
+                        let stamped = GetEventTime(event)
+                        let time = stamped > 0 ? stamped : GetCurrentEventTime()
                         if kind == UInt32(kEventHotKeyPressed) { key.onPress(time) }
                         else if kind == UInt32(kEventHotKeyReleased) { key.onRelease?(time) }
                     } else if hotKeyID.id == DictationHotKey.escapeID, kind == UInt32(kEventHotKeyPressed) {
