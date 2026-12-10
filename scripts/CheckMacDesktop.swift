@@ -444,6 +444,12 @@ struct FixtureFailure: LocalizedError {
                 && historyDuringRecovery.hudPhase == .recovery(status: "Focus changed", preview: "Draft"),
             "History copy must not overwrite active recovery HUD"
         )
+        try require(
+            MacDictation.resolveExplicitCopy(
+                copied: true, clearRecovery: false, pendingText: "Draft", currentStatus: "Destination changed. \(MacDictation.onClipboardNote)"
+            ).status == "Destination changed. Transcript ready to copy.",
+            "History copy must stop the recovery status claiming the clipboard"
+        )
         let clearedRecovery = MacDictation.resolveExplicitCopy(
             copied: true, clearRecovery: true, pendingText: "Draft", currentStatus: "Focus changed"
         )
