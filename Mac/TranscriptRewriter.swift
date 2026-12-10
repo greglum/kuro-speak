@@ -5,11 +5,12 @@ import FoundationModels
 /// whitespace and compared word by word, so no word can be dropped, added, split, or moved.
 /// Plain prose words may change case and gain punctuation. Anything else (digits, flags, paths,
 /// dotted names, `#tag`, `c++`, camelCase, vocabulary) must match scalar for scalar, apart from
-/// one trailing sentence mark. Multiline text is never rewritten. Rejecting is always safe.
+/// one trailing sentence mark. Multiline text and text with backtick code are never rewritten.
+/// Rejecting is always safe.
 enum RewriteGuard {
     static func accept(original: String, rewritten: String, customVocabulary: [String] = []) -> Bool {
         // Only plain spaces may separate rewritten words, and existing quotes and brackets must balance.
-        guard !original.contains(where: \.isNewline), rewritten.allSatisfy({ !$0.isWhitespace || $0 == " " }) else { return false }
+        guard !original.contains(where: { $0.isNewline || $0 == "`" }), rewritten.allSatisfy({ !$0.isWhitespace || $0 == " " }) else { return false }
         let before = pieces(original), after = pieces(rewritten), wrappers = wrapperCount(original)
         guard !before.isEmpty, before.count == after.count, wrappers == 0 || wrappers == wrapperCount(rewritten)
         else { return false }
@@ -22,7 +23,9 @@ enum RewriteGuard {
                     && (a.lead.isEmpty || a.lead == b.lead) && (a.closers.isEmpty || a.closers == b.closers)
             }
             return same(old, new) || (marks.contains(new.last!) && same(old, new.dropLast()))
-                || (old.count > 1 && marks.contains(old.last!) && marks.contains(new.last!) && same(old.dropLast(), new.dropLast()))
+                // A sentence mark after a letter or digit may change. The last character of `/tmp/..`, `foo();` or `key:` may not.
+                || (".,!?".contains(old.last!) && old.dropLast().last.map { $0.isLetter || $0.isNumber } == true
+                    && marks.contains(new.last!) && same(old.dropLast(), new.dropLast()))
         } && customVocabulary.allSatisfy {
             $0.isEmpty || original.components(separatedBy: $0).count <= rewritten.components(separatedBy: $0).count
         }

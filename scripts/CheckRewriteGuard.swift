@@ -43,6 +43,10 @@ extension CheckMacDesktop {
             ("git add .", "git add !", [], false),
             ("it was —5 degrees", "It was 5 degrees.", [], false),
             ("echo \"a b\"", "echo \"a\" b\"", [], false),
+            ("run `git commit message` now", "Run `git Commit, message` now.", [], false),
+            ("open /tmp/..", "Open /tmp/.,", [], false),
+            ("call foo();", "Call foo().", [], false),
+            ("step 3. done", "Step 3, done.", [], true),
         ]
         for (original, rewritten, vocabulary, expected) in cases {
             try require(
