@@ -40,6 +40,7 @@ private struct MobileDictationView: View {
                 Button("Copy Transcript") { dictation.copy() }
                 Button("Discard Transcript", role: .destructive) { dictation.discard() }
                     .buttonStyle(.bordered)
+                Text("Clears after 45 seconds.").font(.footnote).foregroundStyle(.secondary)
             } else {
                 Text("Transcript hidden while inactive.")
                     .foregroundStyle(.secondary)
