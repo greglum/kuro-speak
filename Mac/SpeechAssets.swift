@@ -13,6 +13,17 @@ enum SpeechAssetState: Sendable, Equatable {
 }
 
 enum SpeechAssets {
+    /// Installs in flight per locale. A cancelled caller must not release a reservation another caller still needs.
+    @MainActor private static var installs: [String: (count: Int, release: Bool)] = [:]
+
+    @MainActor private static func endInstall(_ id: String, succeeded: Bool) -> Bool {
+        guard var entry = installs[id] else { return false }
+        entry.count -= 1
+        if succeeded { entry.release = false }
+        installs[id] = entry.count > 0 ? entry : nil
+        return entry.count == 0 && entry.release
+    }
+
     static func canonicalLocale(for identifier: String) async -> Locale? {
         await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: identifier))
     }
@@ -52,7 +63,7 @@ enum SpeechAssets {
     }
 
     static func ensureInstalled(
-        locale: Locale,
+        locale: Locale, keeping activeIdentifier: String? = nil,
         onProgress: (@MainActor @Sendable (Double) -> Void)? = nil
     ) async throws -> Locale {
         guard let resolved = await canonicalLocale(for: locale.identifier) else {
@@ -60,11 +71,20 @@ enum SpeechAssets {
         }
         try Task.checkCancellation()
         let reserved = await AssetInventory.reservedLocales
-        if !reserved.contains(resolved), reserved.count >= AssetInventory.maximumReservedLocales,
-           let oldest = reserved.first(where: { $0 != resolved }) {
-            await AssetInventory.release(reservedLocale: oldest)
+        if !reserved.contains(resolved), reserved.count >= AssetInventory.maximumReservedLocales {
+            // Never evict the language in use or one that is still installing.
+            let active = await canonicalLocale(for: activeIdentifier ?? resolved.identifier)
+            let busy = await MainActor.run { Set(installs.keys) }
+            if let oldest = reserved.first(where: { $0 != resolved && $0 != active && !busy.contains($0.identifier) }) {
+                await AssetInventory.release(reservedLocale: oldest)
+            }
         }
+        let id = resolved.identifier
         let newlyReserved = try await AssetInventory.reserve(locale: resolved)
+        await MainActor.run {
+            installs[id, default: (count: 0, release: false)].count += 1
+            if newlyReserved { installs[id]?.release = true }
+        }
         do {
             try Task.checkCancellation()
             if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber(locale: resolved)]) {
@@ -94,9 +114,10 @@ enum SpeechAssets {
             try Task.checkCancellation()
             await onProgress?(1)
             try Task.checkCancellation()
+            _ = await endInstall(id, succeeded: true)
             return resolved
         } catch {
-            if newlyReserved {
+            if await endInstall(id, succeeded: false) {
                 await AssetInventory.release(reservedLocale: resolved)
             }
             throw error

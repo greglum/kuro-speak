@@ -346,8 +346,8 @@ final class MacDictation {
                 missingMessage: active.noTargetMsg ?? "Transcript ready to copy", reason: reason
             )
             guard isProcessing(id) else { return }
-            let shouldBeep = result.outcome == .manualCopy ? (src == .shortcut && active.target != nil) : (src == .shortcut && result.beep)
-            applyOutcome(result, beepOnRecovery: shouldBeep)
+            let beep = reason == .interrupted || (result.outcome == .manualCopy ? active.target != nil : result.beep)
+            applyOutcome(result, beepOnRecovery: src == .shortcut && beep)
             history.record(.init(id: UUID(), timestamp: .now, text: result.text, localeIdentifier: settings.localeIdentifier, destinationApp: result.appName, outcomeLabel: result.label))
         } catch {
             guard isProcessing(id) else { return }

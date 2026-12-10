@@ -392,7 +392,7 @@ struct SettingsView: View {
                 }
             }
             do {
-                _ = try await SpeechAssets.ensureInstalled(locale: info.locale) { progress in
+                _ = try await SpeechAssets.ensureInstalled(locale: info.locale, keeping: settings.localeIdentifier) { progress in
                     guard downloadToken == token else { return }
                     downloadProgress = progress
                 }
