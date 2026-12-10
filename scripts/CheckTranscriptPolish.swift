@@ -86,6 +86,7 @@ func runTranscriptPolishChecks() throws {
     try expect("use a tool, e.g. the linter. apples vs. oranges. mail greg@example.com. greg@example.com works.",
                "Use a tool, e.g. the linter. Apples vs. oranges. Mail greg@example.com. greg@example.com works.", options: capitals)
     try expect("support mail support@example.com", "help mail support@example.com", options: .init(rules: [.init(trigger: "support", replacement: "help")]))
+    try expect("mail o'connor@example.com", "mail o'connor@example.com", options: .init(rules: [.init(trigger: "o'connor", replacement: "editor")]))
     try expect("add lodash@4.17.21", "add lodash-es@4.17.21", options: .init(rules: [.init(trigger: "lodash", replacement: "lodash-es")]))
     let whole = TranscriptPolish.Options(rules: [.init(trigger: "owner@example.com", replacement: "other@example.com")])
     try expect("open owner@example.com/notes", "open owner@example.com/notes", options: whole)
