@@ -248,8 +248,11 @@ struct OnboardingView: View {
 
     private var practice: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Use \(shortcut) to dictate a few words here.")
-                .foregroundStyle(.secondary)
+            if let error = shortcutError() {
+                Text("\(error) Choose another shortcut in Settings.").foregroundStyle(KuroDesign.warningTint)
+            } else {
+                Text("Use \(shortcut) to dictate a few words here.").foregroundStyle(.secondary)
+            }
             TextEditor(text: $scratchpad)
                 .accessibilityLabel("Dictation scratchpad")
                 .focused($scratchpadFocused)
