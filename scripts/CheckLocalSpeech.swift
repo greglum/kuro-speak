@@ -16,7 +16,7 @@ struct CheckLocalSpeech {
         try await LocalSpeech.prepare()
         try await checkEmptyAndSilentRecordings(in: temp)
         let audio = URL(fileURLWithPath: CommandLine.arguments[1])
-        let transcript = try await LocalSpeech.transcribe(audio)
+        let transcript = try await LocalSpeech.transcribe(audio).text
         let words = transcript.lowercased().split { !$0.isLetter }
         let expected = "review the blue and green changes in the swift project".split(separator: " ")
         guard words == expected else {
@@ -397,7 +397,7 @@ struct CheckLocalSpeech {
 
     private static func expectEmptyRecording(for url: URL, label: String) async throws {
         do {
-            let text = try await LocalSpeech.transcribe(url)
+            let text = try await LocalSpeech.transcribe(url).text
             throw UnexpectedTranscript(label: label, transcript: text)
         } catch DictationError.emptyRecording {
             return

@@ -124,16 +124,14 @@ final class MobileDictation {
         startup = nil
         heartbeat?.cancel()
         heartbeat = nil
-        let wasRecovery = wasActive && phase == .recovery
+        let wasRecovery = wasActive && phase == .recovery && lastDelivery != nil
         let wasDelivering = wasActive && phase == .delivering
         var endMessage = message
         var keptTranscription = false
         if keepTranscription, let job = transcriptionID {
             if !beginBackgroundTranscription(for: job) {
                 clearTranscription()
-                if endMessage == nil {
-                    endMessage = "Transcription stopped in the background. Start a new session when ready."
-                }
+                endMessage = "Transcription stopped in the background. Start a new session when ready."
             } else {
                 keptTranscription = true
             }
@@ -143,8 +141,9 @@ final class MobileDictation {
         session = nil
         lastDelivery = nil
         let retained = (wasActive && preserveTranscript && !alreadyCompleted) ? (transcript ?? deliveryText) : nil
-        if retained != nil && (wasRecovery || wasDelivering) {
-            let warning = "Insertion wasn’t confirmed. Check the draft before copying the transcript."
+        let partial = self.message == KeyboardSession.partialMessage
+        if retained != nil && (wasRecovery || wasDelivering || partial) {
+            let warning = partial ? KeyboardSession.partialMessage : "Insertion wasn’t confirmed. Check the draft before copying the transcript."
             endMessage = endMessage.map { "\($0) \(warning)" } ?? warning
         } else if endMessage == nil {
             if keptTranscription {
@@ -286,15 +285,16 @@ final class MobileDictation {
                 self?.endBackgroundTask(for: job)
             }
             do {
-                let raw = try await LocalSpeech.transcribe(url)
+                let (raw, partial) = try await LocalSpeech.transcribe(url)
                 guard let self, self.transcriptionID == job, !Task.isCancelled else { return }
                 guard let text = self.textPreferences.polish(raw) else { throw DictationError.emptyRecording }
                 if self.session == session {
                     self.transcript = text
-                    self.transition(to: .result, expiresIn: .seconds(45))
+                    if partial { self.message = KeyboardSession.partialMessage }
+                    self.transition(to: partial ? .recovery : .result, expiresIn: .seconds(45))
                     _ = self.publishStatus()
                 } else if !self.isActive {
-                    self.retainTranscript(text, message: "Transcript recovered. Copy or discard below.")
+                    self.retainTranscript(text, message: partial ? KeyboardSession.partialMessage : "Transcript recovered. Copy or discard below.")
                 }
             } catch {
                 guard let self, self.transcriptionID == job, !Task.isCancelled else { return }

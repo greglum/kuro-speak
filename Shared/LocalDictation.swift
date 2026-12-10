@@ -24,13 +24,14 @@ enum LocalSpeech {
         try Task.checkCancellation()
     }
 
-    static func transcribe(_ url: URL) async throws -> String {
+    /// `partial` means the recognizer failed after finalizing some text; that text is for copying only.
+    static func transcribe(_ url: URL) async throws -> (text: String, partial: Bool) {
         try Task.checkCancellation()
         let audio = try AVAudioFile(forReading: url)
         guard audio.length > 0 else { throw DictationError.emptyRecording }
         let transcriber = try transcriber()
         let analyzer = SpeechAnalyzer(modules: [transcriber])
-        let collector = Task { try await collect(from: transcriber) }
+        let collector = Task { await collect(from: transcriber) }
         defer { collector.cancel() }
         return try await withTaskCancellationHandler {
             do {
@@ -40,14 +41,18 @@ enum LocalSpeech {
                 }
                 try Task.checkCancellation()
                 try await analyzer.finalizeAndFinish(through: lastSample)
-                let text = try await collector.value
+                let (text, failure) = await collector.value
                 try Task.checkCancellation()
+                if let failure { throw failure }
                 guard !text.isEmpty else { throw DictationError.emptyRecording }
-                return text
+                return (text, false)
             } catch {
                 await analyzer.cancelAndFinishNow()
                 collector.cancel()
-                throw error
+                let text = await collector.value.text
+                try Task.checkCancellation()
+                guard !text.isEmpty else { throw error }
+                return (text, true)
             }
         } onCancel: {
             collector.cancel()
@@ -55,12 +60,17 @@ enum LocalSpeech {
         }
     }
 
-    private static func collect(from transcriber: SpeechTranscriber) async throws -> String {
+    private static func collect(from transcriber: SpeechTranscriber) async -> (text: String, failure: (any Error)?) {
         var text = ""
-        for try await result in transcriber.results where result.isFinal {
-            text += String(result.text.characters)
+        var failure: (any Error)?
+        do {
+            for try await result in transcriber.results where result.isFinal {
+                text += String(result.text.characters)
+            }
+        } catch {
+            failure = error
         }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (text.trimmingCharacters(in: .whitespacesAndNewlines), failure)
     }
 }
 

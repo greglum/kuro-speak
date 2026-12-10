@@ -16,6 +16,9 @@ struct KeyboardSession {
         var expiresAt: Double
     }
 
+    /// Shown when the recognizer failed after finalizing some text. That text can be copied, never inserted.
+    static let partialMessage = "Speech recognition failed. Check the transcript before copying."
+
     struct Status: Codable {
         var ticket: UUID
         var updated: Double

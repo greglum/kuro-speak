@@ -75,7 +75,8 @@ extension DictationKeyboard {
                 show("Finishing keyboard insertion…", button: "Inserting", enabled: false)
             }
         case .recovery:
-            show("Check the draft. Open Kuro Speak to recover the transcript.", button: "Insert", enabled: false)
+            let partial = status.message == KeyboardSession.partialMessage
+            show("\(partial ? "Speech recognition failed." : "Check the draft.") Open Kuro Speak to recover the transcript.", button: "Insert", enabled: false)
         case .failed:
             show(status.message ?? "Transcription failed.", button: "Dictate", symbol: "mic.fill")
         }
