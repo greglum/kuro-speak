@@ -92,8 +92,8 @@ enum TranscriptPolish {
                         while result.last == " " { result.removeLast() }
                     }
                     result += rule.replacement
-                    if let last = rule.replacement.last(where: { !$0.isWhitespace }) {
-                        sentenceStart = ".!?".contains(last)
+                    if rule.replacement.contains(where: { !$0.isWhitespace }), let last = result.lastIndex(where: { !$0.isWhitespace }) {
+                        sentenceStart = ".!?".contains(result[last]) && !endsInAbbreviation(result[...last])
                     }
                     cursor = end
                     // A deleted word must not leave two spaces behind.
@@ -159,8 +159,11 @@ enum TranscriptPolish {
 
     private static func endsSentence(_ source: String, at index: String.Index) -> Bool {
         guard index < source.endIndex, source[index].isWhitespace, ".!?".contains(source[source.index(before: index)]) else { return false }
-        let tail = source[..<index].suffix(4).lowercased()
-        return !["e.g.", "i.e.", " vs.", "vs."].contains(tail)
+        return !endsInAbbreviation(source[..<index])
+    }
+
+    private static func endsInAbbreviation(_ text: Substring) -> Bool {
+        ["e.g.", "i.e.", " vs.", "vs."].contains(text.suffix(4).lowercased())
     }
 
     private static func skipFillerSeparator(

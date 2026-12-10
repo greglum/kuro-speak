@@ -85,6 +85,8 @@ func runTranscriptPolishChecks() throws {
     let capitals: TranscriptPolish.Options = .init(capitalizeSentences: true)
     try expect("use a tool, e.g. the linter. apples vs. oranges. mail greg@example.com. greg@example.com works.",
                "Use a tool, e.g. the linter. Apples vs. oranges. Mail greg@example.com. greg@example.com works.", options: capitals)
+    try expect("apples versus oranges. thanks see you", "Apples vs. oranges. Thanks. See you", options: .init(
+        rules: [.init(trigger: "versus", replacement: "vs."), .init(trigger: "thanks", replacement: "Thanks.")], capitalizeSentences: true))
     try expect("support mail support@example.com", "help mail support@example.com", options: .init(rules: [.init(trigger: "support", replacement: "help")]))
     try expect("mail o'connor@example.com", "mail o'connor@example.com", options: .init(rules: [.init(trigger: "o'connor", replacement: "editor")]))
     try expect("mail o’connor@example.com", "mail o’connor@example.com", options: .init(rules: [.init(trigger: "o’connor", replacement: "editor")]))
