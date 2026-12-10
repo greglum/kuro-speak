@@ -61,7 +61,7 @@ final class MacDictation {
         case .processing: "Kuro Speak, Transcribing"
         }
     }
-    private var shortcut: DictationShortcut { .init(keyCode: settings.shortcutKeyCode, carbonModifiers: settings.shortcutModifiers) }
+    private var shortcut: DictationShortcut { settings.shortcut }
 
     init() {
         history.setDiskPersistenceEnabled(settings.saveHistoryToDisk)

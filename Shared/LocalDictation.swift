@@ -9,11 +9,13 @@ enum LocalSpeech {
         return SpeechTranscriber(locale: Locale(identifier: "en-US"), preset: .transcription)
     }
 
-    static func prepare() async throws {
+    /// `onInstall` runs only when speech files must be installed, just before the install starts.
+    static func prepare(onInstall: @Sendable () async -> Void = {}) async throws {
         let modules = [try transcriber()]
         try Task.checkCancellation()
         if let request = try await AssetInventory.assetInstallationRequest(supporting: modules) {
             let progress = request.progress
+            await onInstall()
             try await withTaskCancellationHandler {
                 try Task.checkCancellation()
                 try await request.downloadAndInstall()

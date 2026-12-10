@@ -63,7 +63,7 @@ private struct MobileDictationView: View {
             Form {
                 Section("Keyboard session") {
                     if dictation.isStarting {
-                        ProgressView("Preparing dictation…")
+                        ProgressView(dictation.isInstallingSpeech ? "Installing speech files…" : "Preparing dictation…")
                         // A tap delivered just after startup finishes ends the live session; end() then says "Session ended."
                         Button("Cancel", role: .destructive) { dictation.end(message: dictation.isActive ? nil : "Preparation canceled.") }
                             .buttonStyle(.bordered)
@@ -179,6 +179,7 @@ private struct MobileDictationView: View {
             .onChange(of: dictation.message) { _, message in
                 if let message { announce(message) }
             }
+            .onChange(of: dictation.isInstallingSpeech) { _, installing in if installing { announce("Installing speech files") } }
             .onChange(of: dictation.isActive) { _, active in
                 if active { announce("Microphone active") }
             }

@@ -14,6 +14,7 @@ final class MacSettings {
     @ObservationIgnored private var revertingRules = false
     private(set) var rulesLoadFailed = false
 
+    var shortcut: DictationShortcut { .init(keyCode: shortcutKeyCode, carbonModifiers: shortcutModifiers) }
     var shortcutKeyCode: UInt32 {
         didSet { store(Int(shortcutKeyCode), "shortcutKeyCode") }
     }

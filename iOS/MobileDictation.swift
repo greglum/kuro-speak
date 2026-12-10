@@ -22,9 +22,11 @@ final class MobileDictation {
     private var lastDelivery: (ticket: UUID, claim: UUID)?
     private var backgroundTask: (id: UIBackgroundTaskIdentifier, job: UUID)?
     private var prepared = false
+    private var installing: UUID?
 
     private(set) var phase = KeyboardSession.Phase.ready
     var isStarting: Bool { startup != nil }
+    var isInstallingSpeech: Bool { startup != nil && startup?.id == installing }
     var isActive: Bool { session != nil }
     var isFinishingTranscription: Bool { !isActive && transcription != nil }
     var hasPendingRecovery: Bool { !isActive && (transcript != nil || transcription != nil) }
@@ -71,7 +73,7 @@ final class MobileDictation {
             }
             guard startup?.id == attempt, !Task.isCancelled else { return }
             if !prepared {
-                try await LocalSpeech.prepare()
+                try await LocalSpeech.prepare { @MainActor [weak self] in if self?.startup?.id == attempt { self?.installing = attempt } }
                 guard startup?.id == attempt, !Task.isCancelled else { return }
                 prepared = true
             }
@@ -193,9 +195,9 @@ final class MobileDictation {
         transcript = text
     }
 
-    /// Also called when the app becomes active, before a stale transcript can be shown.
     var retainedTranscriptExpired: Bool { !isActive && transcript != nil && ContinuousClock.now >= deadline }
 
+    /// Also called when the app becomes active, before a stale transcript can be shown.
     func expireRetainedTranscript() {
         guard retainedTranscriptExpired else { return }
         transcript = nil

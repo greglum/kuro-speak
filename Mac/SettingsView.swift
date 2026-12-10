@@ -92,7 +92,7 @@ struct SettingsView: View {
 
     private var generalSection: some View {
         @Bindable var s = settings
-        let shortcut = DictationShortcut(keyCode: settings.shortcutKeyCode, carbonModifiers: settings.shortcutModifiers)
+        let shortcut = settings.shortcut
         let triggerMode = Binding(
             get: { settings.triggerMode },
             set: { onTriggerModeChange($0) }

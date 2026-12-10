@@ -41,7 +41,7 @@ struct OnboardingView: View {
     private var locale: Locale { Locale(identifier: settings.localeIdentifier) }
 
     private var shortcut: String {
-        DictationShortcut(keyCode: settings.shortcutKeyCode, carbonModifiers: settings.shortcutModifiers).displayString
+        settings.shortcut.displayString
     }
 
     var body: some View {
