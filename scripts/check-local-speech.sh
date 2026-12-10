@@ -161,7 +161,7 @@ xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
 run_fixture() {
     fixture_label=$1
     shift
-    /usr/bin/perl -e 'alarm 120; exec @ARGV' "$@" &
+    /usr/bin/perl -e 'alarm 120; exec @ARGV; exit 127' "$@" &
     child_pid=$!
     rc=0
     wait "$child_pid" || rc=$?
