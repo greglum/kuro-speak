@@ -63,6 +63,9 @@ final class MacDictationSession {
 
     static let secureInputMessage = "Secure Input is on, so Kuro Speak can’t insert."
 
+    /// The language this recording started with. A change in Settings applies to the next one.
+    private(set) var localeIdentifier: String?
+
     static func noTargetMessage(accessibilityEnabled: Bool) -> String {
         (IsSecureEventInputEnabled() ? secureInputMessage : accessibilityEnabled ? "Could not target the focused field." : "Enable insertion in other apps to auto-insert.") + " Transcript ready to copy."
     }
@@ -141,6 +144,7 @@ final class MacDictationSession {
     func prepareAndStart(
         settings: MacSettings, onVolatile: (@MainActor (String) -> Void)?, onFailure: (@MainActor (Error) -> Void)?
     ) async throws {
+        localeIdentifier = settings.localeIdentifier
         let locale = try await SpeechAssets.ensureInstalled(locale: Locale(identifier: settings.localeIdentifier))
         try Task.checkCancellation()
         prewarmRewriterIfNeeded(enabled: settings.experimentalAICleanupEnabled)
@@ -205,7 +209,7 @@ final class MacDictationSession {
         let text = await polishAndRewrite(
             raw, rules: settings.dictionaryRules,
             // The filler list is English; "um" and "er" are real words in German and Portuguese.
-            removeFillers: settings.removeFillers && settings.localeIdentifier.hasPrefix("en"),
+            removeFillers: settings.removeFillers && (localeIdentifier ?? settings.localeIdentifier).hasPrefix("en"),
             capitalizeSentences: settings.capitalizeSentences,
             // A shell command must arrive exactly as spoken, so terminals skip the model rewrite.
             aiCleanupEnabled: settings.experimentalAICleanupEnabled && target?.kind != .pasteOnly(isTerminal: true)

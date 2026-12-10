@@ -197,7 +197,7 @@ struct SettingsView: View {
                     Button("Release") { startLocaleRelease(for: info) }
                         .accessibilityLabel("Release \(info.displayName)")
                 } else if !info.isInstalled {
-                    Button("Download") { startLocaleDownload(for: info) }
+                    Button("Download") { startLocaleDownload(for: info) }.disabled(downloadingLocaleID != nil)
                         .accessibilityLabel("Download \(info.displayName)")
                 }
             }

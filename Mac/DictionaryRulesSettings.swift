@@ -8,7 +8,7 @@ struct DictionaryRulesSettings: View {
     var body: some View {
         Form {
             Section("Transcript Cleanup") {
-                Toggle("Remove filler words", isOn: $settings.removeFillers)
+                Toggle("Remove filler words (English only)", isOn: $settings.removeFillers)
                 Toggle("Capitalize sentences", isOn: $settings.capitalizeSentences)
                 Toggle("Experimental on-device AI cleanup", isOn: $settings.experimentalAICleanupEnabled)
                 Label(

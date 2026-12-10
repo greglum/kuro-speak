@@ -341,7 +341,7 @@ final class MacDictation {
             )
             guard isProcessing(id) else { return }
             applyOutcome(result, beepOnRecovery: src == .shortcut && result.beep)
-            history.record(.init(id: UUID(), timestamp: .now, text: result.text, localeIdentifier: settings.localeIdentifier, destinationApp: result.appName, outcomeLabel: result.label))
+            history.record(.init(id: UUID(), timestamp: .now, text: result.text, localeIdentifier: session.localeIdentifier ?? settings.localeIdentifier, destinationApp: result.appName, outcomeLabel: result.label))
         } catch {
             guard isProcessing(id) else { return }
             signalFailure(error.localizedDescription, from: src)
