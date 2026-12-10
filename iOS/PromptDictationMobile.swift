@@ -70,7 +70,7 @@ private struct MobileDictationView: View {
                         Label("Microphone active", systemImage: "mic.fill")
                             .font(.headline)
                             .foregroundStyle(Color.shelfwake.success)
-                        Text("Dictate here or switch to the Kuro Speak keyboard in another app. The microphone stays on while this session is active.")
+                        Text("Dictate here or switch to the Kuro Speak keyboard in another app. The microphone stays on while this session is active. An idle session ends after 5 minutes.")
                             .foregroundStyle(.secondary)
                     } else if dictation.canStartSession {
                         recordingButton("Start Keyboard Session", systemImage: "mic") {
