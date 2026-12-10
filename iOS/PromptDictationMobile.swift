@@ -1,4 +1,5 @@
 import AVFoundation
+import Shelfwake
 import SwiftUI
 import UIKit
 
@@ -18,12 +19,28 @@ private struct MobileDictationView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
 
+    private func recordingButton(
+        _ title: LocalizedStringKey,
+        systemImage: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .foregroundStyle(Color.shelfwake.primaryForeground)
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+    }
+
     @ViewBuilder private var transcriptActions: some View {
-        if let transcript = dictation.transcript {
+        if let transcript = dictation.transcript, !dictation.retainedTranscriptExpired {
             if scenePhase == .active {
                 Text(transcript)
                 Button("Copy Transcript") { dictation.copy() }
                 Button("Discard Transcript", role: .destructive) { dictation.discard() }
+                    .buttonStyle(.bordered)
+                Text("Clears after 45 seconds.").font(.footnote).foregroundStyle(.secondary)
             } else {
                 Text("Transcript hidden while inactive.")
                     .foregroundStyle(.secondary)
@@ -32,7 +49,8 @@ private struct MobileDictationView: View {
     }
 
     private func announce(_ text: String) {
-        guard scenePhase == .active, UIAccessibility.isVoiceOverRunning else { return }
+        // Nothing is spoken while recording, so VoiceOver stays out of the microphone.
+        guard dictation.phase != .recording, scenePhase == .active, UIAccessibility.isVoiceOverRunning else { return }
         let announcement = NSAttributedString(
             string: text,
             attributes: [.accessibilitySpeechQueueAnnouncement: true]
@@ -45,23 +63,27 @@ private struct MobileDictationView: View {
             Form {
                 Section("Keyboard session") {
                     if dictation.isStarting {
-                        ProgressView("Preparing dictation…")
-                        Button("Cancel", role: .destructive) { dictation.end() }
+                        ProgressView(dictation.isInstallingSpeech ? "Installing speech files…" : "Preparing dictation…")
+                        // A tap delivered just after startup finishes ends the live session; end() then says "Session ended."
+                        Button("Cancel", role: .destructive) { dictation.end(message: dictation.isActive ? nil : "Preparation canceled.") }
+                            .buttonStyle(.bordered)
                     } else if dictation.isActive {
                         Label("Microphone active", systemImage: "mic.fill")
                             .font(.headline)
-                        Text("Dictate here or switch to the Kuro Speak keyboard in another app. The microphone stays on while this session is active.")
-                        Button("End Keyboard Session", role: .destructive) { dictation.end(preserveTranscript: true) }
-                    } else {
-                        Button("Start Keyboard Session", systemImage: "mic") {
+                            .foregroundStyle(Color.shelfwake.success)
+                        Text("Dictate here or switch to the Kuro Speak keyboard in another app. The microphone stays on while this session is active. An idle session ends after 5 minutes.")
+                            .foregroundStyle(.secondary)
+                    } else if dictation.canStartSession {
+                        recordingButton("Start Keyboard Session", systemImage: "mic") {
                             dictation.beginEnabling()
                         }
-                        .fontWeight(.bold)
-                        .foregroundStyle(dictation.canStartSession ? .primary : .secondary)
-                        .disabled(!dictation.canStartSession)
-                        Text(dictation.hasPendingRecovery
-                            ? "Finish, copy, or discard the recovered transcript below before starting a new session."
-                            : "Dictate here or use the Kuro Speak keyboard in another app.")
+                        Text("Dictate here or use the Kuro Speak keyboard in another app.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text(dictation.isFinishingTranscription
+                             ? "Wait for the transcription below to finish, or cancel it, before starting a new session."
+                             : "Copy or discard the recovered transcript below before starting a new session.")
+                            .foregroundStyle(.secondary)
                     }
 
                     if let message = dictation.message {
@@ -69,34 +91,56 @@ private struct MobileDictationView: View {
                     }
                 }
 
-                if dictation.isActive {
+                if dictation.isActive, dictation.phase != .result, dictation.phase != .recovery {
                     Section("Dictate here") {
                         switch dictation.phase {
                         case .ready, .failed:
-                            Button("Start Recording", systemImage: "mic") { dictation.start() }
-                                .fontWeight(.bold)
+                            recordingButton("Start Recording", systemImage: "mic") { dictation.start() }
                         case .recording:
-                            Button("Finish Recording", systemImage: "stop.circle") { dictation.stop() }
-                                .fontWeight(.bold)
+                            recordingButton("Finish Recording", systemImage: "stop.circle") { dictation.stop() }
                             Button("Cancel Recording", role: .destructive) { dictation.cancelRecording() }
+                                .buttonStyle(.bordered)
+                            Text("Recording stops after 3 minutes.").font(.footnote).foregroundStyle(.secondary)
                         case .processing:
                             ProgressView("Transcribing…")
                             Button("Cancel Transcription", role: .destructive) { dictation.cancelTranscription() }
-                        case .result, .recovery:
-                            transcriptActions
+                                .buttonStyle(.bordered)
                         case .delivering:
                             ProgressView("Finishing keyboard insertion…")
+                        case .result, .recovery:
+                            EmptyView()
                         }
                     }
                 }
 
-                if dictation.hasPendingRecovery {
-                    Section("Recovered transcript") {
+                if dictation.transcript != nil || dictation.isFinishingTranscription {
+                    Section(dictation.isActive && dictation.phase == .result ? "Transcript" : "Recovered transcript") {
                         if dictation.isFinishingTranscription {
                             ProgressView("Finishing transcription…")
                             Button("Cancel", role: .destructive) { dictation.cancelTranscription() }
+                                .buttonStyle(.bordered)
                         }
                         transcriptActions
+                    }
+                }
+
+                if dictation.isActive {
+                    Section {
+                        Button("End Keyboard Session", role: .destructive) {
+                            // Ending mid-recording must transcribe the take, not delete it.
+                            if dictation.phase == .recording {
+                                dictation.interrupt(message: "Session ended.")
+                            } else {
+                                dictation.end(preserveTranscript: true)
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+
+                Section("Text & Dictionary") {
+                    NavigationLink("Transcript cleanup & rules") {
+                        CompanionTextSettingsView(preferences: dictation.textPreferences)
                     }
                 }
 
@@ -121,37 +165,43 @@ private struct MobileDictationView: View {
                 }
             }
             .navigationTitle("Kuro Speak")
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { dictation.expireRetainedTranscript() }
+            }
             .onChange(of: dictation.phase) { _, phase in
                 switch phase {
-                case .recording: announce("Recording")
                 case .processing: announce("Transcribing")
                 case .result: announce("Transcript ready")
                 case .delivering: announce("Finishing keyboard insertion")
-                case .ready, .recovery, .failed: break
+                case .ready, .recording, .recovery, .failed: break
                 }
             }
             .onChange(of: dictation.message) { _, message in
                 if let message { announce(message) }
             }
+            .onChange(of: dictation.isInstallingSpeech) { _, installing in if installing { announce("Installing speech files") } }
+            .onChange(of: dictation.isActive) { _, active in
+                if active { announce("Microphone active") }
+            }
         }
+        .shelfwakeTint()
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification).receive(on: DispatchQueue.main)) { event in
             guard event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ==
                 AVAudioSession.InterruptionType.began.rawValue else { return }
-            dictation.end(
-                message: "The microphone was interrupted. Start a new session when ready.",
-                preserveTranscript: true
-            )
+            dictation.interrupt(message: "The microphone was interrupted. Start a new session when ready.")
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: DispatchQueue.main)) { event in
             guard let raw = event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                   AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
-            dictation.end(
-                message: "The audio route changed. Start a new session when ready.",
-                preserveTranscript: true
-            )
+            dictation.interrupt(message: "The audio route changed. Start a new session when ready.")
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification).receive(on: DispatchQueue.main)) { _ in
             dictation.mediaServicesReset()
+        }
+        // Quitting must not leave recorded audio or handoff files until the next launch. No hop: the process is about to exit.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in
+            dictation.end()
+            dictation.cancelTranscription()
         }
     }
 }

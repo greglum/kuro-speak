@@ -1,4 +1,5 @@
 import AppKit
+import Shelfwake
 import SwiftUI
 
 /// Semantic design tokens for Kuro Speak on macOS 26.
@@ -10,13 +11,10 @@ enum KuroDesign {
     static let sm: CGFloat = 8
     static let md: CGFloat = 12
     static let lg: CGFloat = 16
-    static let xl: CGFloat = 24
 
     // MARK: Corner radii
 
     static let pill: CGFloat = 22
-    static let card: CGFloat = 14
-    static let control: CGFloat = 8
 
     // MARK: HUD sizing
 
@@ -31,12 +29,16 @@ enum KuroDesign {
 
     // MARK: Semantic colors
 
-    /// Calm crimson/coral for the live recording state.
+    static let primaryTint = Color.shelfwake.primary
+    static let primaryForeground = Color.shelfwake.primaryForeground
+    static let focusRing = Color.shelfwake.ring
+    /// Dedicated recording LED tint for the live mic dot and level meter.
     static let recordingTint = adaptive(light: 0xE5484D, dark: 0xEC6467, contrastLight: 0xB4232A, contrastDark: 0xFF8A8C)
     /// Amber for time running out and recoverable problems.
-    static let warningTint = adaptive(light: 0xB45309, dark: 0xF59E0B, contrastLight: 0x9A4D00, contrastDark: 0xFFC14D)
-    static let successTint = adaptive(light: 0x16A34A, dark: 0x22C55E, contrastLight: 0x0B6B2F, contrastDark: 0x5BE38A)
-    static let errorTint = adaptive(light: 0xDC2626, dark: 0xF05252, contrastLight: 0xA31515, contrastDark: 0xFF8080)
+    static let warningTint = Color.shelfwake.warning
+    static let successTint = Color.shelfwake.success
+    static let errorTint = Color.shelfwake.danger
+    static let errorForeground = Color.shelfwake.dangerForeground
     static let primaryText = Color(nsColor: .labelColor)
     static let secondaryText = Color(nsColor: .secondaryLabelColor)
     static let hairlineBorder = Color(nsColor: .separatorColor)

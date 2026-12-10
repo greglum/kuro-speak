@@ -1,17 +1,39 @@
 import AppKit
 import AVFoundation
+import Carbon
 import Foundation
 
 @MainActor
 final class MacDictationSession {
+    enum FinishReason {
+        case stopped, limit, interrupted, recognitionFailed
+
+        var emptyRecordingError: DictationError {
+            self == .interrupted ? .microphoneInterrupted : .emptyRecording
+        }
+
+        /// Set when the session ended abnormally, so the text goes to copy recovery instead of the saved target.
+        var recoveryMessage: String? {
+            switch self {
+            case .interrupted: "Microphone interrupted. Transcript ready to copy."
+            case .recognitionFailed: "Speech recognition failed. Transcript ready to copy."
+            case .stopped, .limit: nil
+            }
+        }
+    }
+
     struct DeliveryResult {
         let outcome: InsertionTarget.Outcome
         let text: String
         let message: String
         let pending: Bool
-        let beep: Bool
+        let requiresManualPaste: Bool
+        var beep: Bool
         let label: String
         let appName: String?
+
+        /// Retry would do nothing for a multiline terminal paste, and could insert twice after an unconfirmed write.
+        var allowsRetry: Bool { !requiresManualPaste && outcome != .unconfirmed }
     }
 
     private let audioCapture = MacAudioCapture()
@@ -19,13 +41,16 @@ final class MacDictationSession {
     private var speechSession: StreamingSpeechSession?
     private var streamFinish: (@MainActor () async throws -> String)?
     private var streamCancel: (@MainActor () async -> Void)?
-    private var audioBridgeTask: Task<Void, Never>?
-    private var audioBridgeContinuation: AsyncStream<StreamingPCMChunk>.Continuation?
     private var prewarmTask: Task<Void, Never>?
     private var prewarmToken: UUID?
     private var rewritePrewarmTask: Task<Void, Never>?
     private var previousSpeechCleanup: Task<Void, Never>?
     private var cleanupToken: UUID?
+
+    static let fallbackInputNotice = "Saved microphone unavailable. Using system default."
+    private static let terminalMultilineMessage = "Kuro Speak only pastes single-line text into terminals. Copy this transcript to paste it manually."
+    /// Set at capture start and kept until the next start, so the post-capture announcement can read it.
+    private(set) var inputNotice: String?
 
     var onAudioInterruption: (@MainActor () -> Void)? {
         get { audioCapture.onInterruption }
@@ -36,28 +61,44 @@ final class MacDictationSession {
 
     isolated deinit { tearDown() }
 
+    static let secureInputMessage = "Secure Input is on, so Kuro Speak can’t insert."
+
+    /// The language this recording started with. A change in Settings applies to the next one.
+    private(set) var localeIdentifier: String?
+
     static func noTargetMessage(accessibilityEnabled: Bool) -> String {
-        (accessibilityEnabled ? "Could not target the focused field." : "Enable insertion in other apps to auto-insert.") + " Transcript ready to copy."
+        (IsSecureEventInputEnabled() ? secureInputMessage : accessibilityEnabled ? "Could not target the focused field." : "Enable insertion in other apps to auto-insert.") + " Transcript ready to copy."
+    }
+
+    static func retryDelivery(_ text: String, settings: MacSettings, accessibilityEnabled: Bool) -> DeliveryResult {
+        let target = InsertionTarget.current()
+        let message = target == nil ? noTargetMessage(accessibilityEnabled: accessibilityEnabled) : "Transcript ready to copy"
+        return deliverText(text, to: target, settings: settings, missingMessage: message)
     }
 
     static func deliverText(_ text: String, to target: InsertionTarget?, settings: MacSettings, missingMessage: String) -> DeliveryResult {
         let appName = target.flatMap { NSRunningApplication(processIdentifier: $0.pid)?.localizedName }
         let options = InsertionTarget.DeliveryOptions(
             restoreClipboard: settings.restoreClipboardAfterPaste,
-            restoreDelayMs: settings.clipboardRestoreDelayMs,
-            allowPasteboardReadPrompt: false
+            restoreDelayMs: settings.clipboardRestoreDelayMs
         )
         let outcome = target?.insert(text, options: options) ?? .manualCopy
+        let requiresManualPaste = outcome == .manualCopy && target?.kind == .pasteOnly(isTerminal: true)
+            && text.contains(where: \.isNewline)
+        // Secure Input makes the target check fail even though focus never moved.
+        let secure = IsSecureEventInputEnabled()
+        let blocked = secure ? secureInputMessage : "Destination changed."
         let info: (String, Bool, Bool, String) = switch outcome {
         case .inserted: ("Transcript inserted", false, false, "Inserted")
-        case .pasteRequested: ("Paste requested. Transcript is on the clipboard.", false, false, "Pasted")
-        case .clipboardOnly: ("Destination changed. Transcript is on this Mac’s clipboard.", true, true, "Clipboard")
-        case .focusChanged: ("Destination changed. Transcript ready to copy.", true, true, "Focus changed")
-        case .clipboardChanged: ("Clipboard changed while recording. Transcript ready to copy.", true, true, "Clipboard changed")
-        case .manualCopy: (missingMessage, true, true, "Ready to copy")
+        case .pasteRequested: (InsertionTarget.willRestoreClipboard ? "Paste requested." : "Paste requested. Transcript is on the clipboard.", false, false, "Pasted")
+        case .clipboardOnly: ("\(blocked) \(MacDictation.onClipboardNote)", true, true, "Clipboard")
+        case .focusChanged: ("\(blocked) Transcript ready to copy.", true, true, secure ? "Secure Input" : "Focus changed")
+        case .clipboardChanged: ("Clipboard changed during dictation. Transcript ready to copy.", true, true, "Clipboard changed")
+        case .manualCopy: (requiresManualPaste ? terminalMultilineMessage : missingMessage, true, true, "Ready to copy")
         case .unconfirmed: ("Check the destination before copying the transcript.", true, true, "Unconfirmed")
         }
-        return DeliveryResult(outcome: outcome, text: text, message: info.0, pending: info.1, beep: info.2, label: info.3, appName: appName)
+        return DeliveryResult(outcome: outcome, text: text, message: info.0, pending: info.1,
+                              requiresManualPaste: requiresManualPaste, beep: info.2, label: info.3, appName: appName)
     }
 
     func prewarmIfInstalled(localeIdentifier: String) {
@@ -101,17 +142,22 @@ final class MacDictationSession {
     }
 
     func prepareAndStart(
-        settings: MacSettings, onVolatile: (@MainActor (String) -> Void)?, onFailure: (@MainActor (Error) -> Void)?
+        settings: MacSettings, onDownload: (@MainActor @Sendable () -> Void)? = nil,
+        onVolatile: (@MainActor (String) -> Void)?, onFailure: (@MainActor (Error) -> Void)?
     ) async throws {
-        let locale = try await SpeechAssets.ensureInstalled(locale: Locale(identifier: settings.localeIdentifier))
+        localeIdentifier = settings.localeIdentifier
+        // Progress below 1 means speech files are really downloading; an installed language reports only 1.
+        let locale = try await SpeechAssets.ensureInstalled(locale: Locale(identifier: settings.localeIdentifier)) {
+            if $0 < 1 { onDownload?() }
+        }
         try Task.checkCancellation()
         prewarmRewriterIfNeeded(enabled: settings.experimentalAICleanupEnabled)
         await waitForIdleSpeech()
         try Task.checkCancellation()
-        let rules = Self.polishRules(from: settings.dictionaryRules)
         try startStreaming(
             locale: locale, preferredDeviceUID: settings.preferredInputDeviceUID,
-            contextualStrings: TranscriptPolish.contextualVocabulary(from: rules), onVolatile: onVolatile, onFailure: onFailure
+            contextualStrings: TranscriptPolish.contextualVocabulary(from: settings.dictionaryRules),
+            onVolatile: onVolatile, onFailure: onFailure
         )
     }
 
@@ -119,40 +165,29 @@ final class MacDictationSession {
         locale: Locale, preferredDeviceUID: String?, contextualStrings: [String],
         onVolatile: (@MainActor (String) -> Void)?, onFailure: (@MainActor (Error) -> Void)?
     ) throws {
+        inputNotice = nil
         let capture = try audioCapture.start(preferredDeviceUID: preferredDeviceUID)
-        let (chunks, continuation) = AsyncStream.makeStream(of: StreamingPCMChunk.self, bufferingPolicy: .bufferingNewest(128))
-        audioBridgeContinuation = continuation
-        audioBridgeTask = Task {
-            defer { continuation.finish() }
-            for await item in capture.buffers {
-                if Task.isCancelled { break }
-                continuation.yield(StreamingPCMChunk(buffer: item.buffer))
-            }
-        }
+        inputNotice = capture.preferredInputUnavailable ? Self.fallbackInputNotice : nil
         let session = StreamingSpeechSession()
         speechSession = session
         let handles = session.run(
             config: StreamingConfig(locale: locale, contextualStrings: contextualStrings),
-            inputFormat: capture.format, chunks: chunks, onVolatile: onVolatile, onFailure: onFailure
+            inputFormat: capture.format, chunks: capture.buffers, onVolatile: onVolatile, onFailure: onFailure
         )
         streamFinish = handles.finish
         streamCancel = handles.cancel
     }
 
     func stopCaptureAndTakeFinish() -> (@MainActor () async throws -> String)? {
-        _ = audioCapture.stop()
+        audioCapture.stop()
         let finish = streamFinish
         streamFinish = nil
         return finish
     }
 
     func finishDeliveredSession() {
-        audioBridgeTask?.cancel()
-        audioBridgeTask = nil
         rewritePrewarmTask?.cancel()
         rewritePrewarmTask = nil
-        audioBridgeContinuation?.finish()
-        audioBridgeContinuation = nil
         streamFinish = nil
         streamCancel = nil
         speechSession = nil
@@ -160,17 +195,40 @@ final class MacDictationSession {
 
     func transcribeAndDeliver(
         finish: @escaping @MainActor () async throws -> String, target: InsertionTarget?,
-        settings: MacSettings, missingMessage: String
+        settings: MacSettings, missingMessage: String, reason: FinishReason
     ) async throws -> DeliveryResult {
-        let raw = try await finish()
+        var reason = reason
+        var recognizerError: (any Error)?
+        let raw: String
+        do {
+            raw = try await finish()
+        } catch DictationError.emptyRecording {
+            throw reason.emptyRecordingError
+        } catch let failure as PartialTranscriptError {
+            raw = failure.finalized
+            recognizerError = failure.underlying
+            reason = .recognitionFailed
+        }
         try Task.checkCancellation()
         let text = await polishAndRewrite(
-            raw, rules: Self.polishRules(from: settings.dictionaryRules), removeFillers: settings.removeFillers,
-            capitalizeSentences: settings.capitalizeSentences, aiCleanupEnabled: settings.experimentalAICleanupEnabled
+            raw, rules: settings.dictionaryRules,
+            // The filler list is English; "um" and "er" are real words in German and Portuguese.
+            removeFillers: settings.removeFillers && (localeIdentifier ?? settings.localeIdentifier).hasPrefix("en"),
+            capitalizeSentences: settings.capitalizeSentences,
+            // A shell command must arrive exactly as spoken, so terminals skip the model rewrite.
+            aiCleanupEnabled: settings.experimentalAICleanupEnabled && target?.kind != .pasteOnly(isTerminal: true)
         )
         try Task.checkCancellation()
-        guard !text.isEmpty else { throw DictationError.emptyRecording }
-        return Self.deliverText(text, to: target, settings: settings, missingMessage: missingMessage)
+        guard !text.isEmpty else { throw recognizerError ?? reason.emptyRecordingError }
+        if let recoveryMessage = reason.recoveryMessage {
+            var result = Self.deliverText(text, to: nil, settings: settings, missingMessage: recoveryMessage)
+            result.beep = true
+            return result
+        }
+        var result = Self.deliverText(text, to: target, settings: settings, missingMessage: missingMessage)
+        // Without a saved target, manual copy is the expected result and does not beep.
+        if result.outcome == .manualCopy { result.beep = target != nil }
+        return result
     }
 
     func polishAndRewrite(
@@ -187,13 +245,9 @@ final class MacDictationSession {
     }
 
     func cancelActive(trackCleanup: Bool = true, awaitedPrewarm: Task<Void, Never>? = nil) {
-        audioBridgeTask?.cancel()
-        audioBridgeTask = nil
         rewritePrewarmTask?.cancel()
         rewritePrewarmTask = nil
-        audioBridgeContinuation?.finish()
-        audioBridgeContinuation = nil
-        audioCapture.cancel()
+        audioCapture.stop()
         streamFinish = nil
         let pendingPrewarm = awaitedPrewarm ?? prewarmTask
         pendingPrewarm?.cancel()
@@ -201,6 +255,7 @@ final class MacDictationSession {
             streamCancel = nil
             let session = speechSession
             speechSession = nil
+            session?.requestCancel()
             let prev = previousSpeechCleanup
             if trackCleanup {
                 let token = UUID()
@@ -238,12 +293,6 @@ final class MacDictationSession {
         prewarmTask = nil
         prewarmToken = nil
         pendingPrewarm?.cancel()
-        rewritePrewarmTask?.cancel()
-        rewritePrewarmTask = nil
         cancelActive(trackCleanup: false, awaitedPrewarm: pendingPrewarm)
-    }
-
-    private static func polishRules(from rules: [DictionaryRule]) -> [TranscriptPolish.Rule] {
-        rules.map { .init(id: $0.id, trigger: $0.trigger, replacement: $0.replacement, caseSensitive: $0.caseSensitive, isSnippet: $0.isSnippet, enabled: $0.enabled) }
     }
 }

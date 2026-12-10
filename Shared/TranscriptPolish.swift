@@ -1,37 +1,43 @@
 import Foundation
 
-struct TranscriptPolish: Sendable, Equatable {
+enum TranscriptPolish {
     struct Rule: Sendable, Codable, Equatable, Identifiable {
-        var id: UUID
+        var id: UUID = UUID()
         var trigger: String
         var replacement: String
         var caseSensitive: Bool = false
         var isSnippet: Bool = false
         var enabled: Bool = true
-
-        init(
-            id: UUID = UUID(), trigger: String, replacement: String, caseSensitive: Bool = false,
-            isSnippet: Bool = false, enabled: Bool = true
-        ) {
-            self.id = id
-            self.trigger = trigger
-            self.replacement = replacement
-            self.caseSensitive = caseSensitive
-            self.isSnippet = isSnippet
-            self.enabled = enabled
-        }
     }
 
-    struct Options: Sendable, Codable, Equatable {
+    struct Options: Sendable {
         var rules: [Rule] = []
         var removeFillers: Bool = false
         var capitalizeSentences: Bool = false
+    }
 
-        init(rules: [Rule] = [], removeFillers: Bool = false, capitalizeSentences: Bool = false) {
-            self.rules = rules
-            self.removeFillers = removeFillers
-            self.capitalizeSentences = capitalizeSentences
-        }
+    private static let maxStoredRulesBytes = 256 * 1024
+
+    /// Decodes saved dictionary rules. `failed` means data exists but is oversized, unreadable,
+    /// or repeats a rule ID. Decoding never changes the stored bytes.
+    static func decodeStoredRules(_ data: Data?) -> (rules: [Rule], failed: Bool) {
+        guard let data else { return ([], false) }
+        guard data.count <= maxStoredRulesBytes,
+              let rules = try? JSONDecoder().decode([Rule].self, from: data),
+              hasUniqueIDs(rules) else { return ([], true) }
+        return (rules, false)
+    }
+
+    /// The bytes to save, or `nil` when `rules` must be rejected.
+    static func encodeRules(_ rules: [Rule]) -> Data? {
+        guard hasUniqueIDs(rules),
+              let data = try? JSONEncoder().encode(rules),
+              data.count <= maxStoredRulesBytes else { return nil }
+        return data
+    }
+
+    private static func hasUniqueIDs(_ rules: [Rule]) -> Bool {
+        Set(rules.map(\.id)).count == rules.count
     }
 
     static func apply(_ text: String, options: Options) -> String {
@@ -43,18 +49,25 @@ struct TranscriptPolish: Sendable, Equatable {
         }.sorted { $0.trigger.count > $1.trigger.count }
         guard !rules.isEmpty || options.removeFillers || options.capitalizeSentences else { return source }
 
-        // Backtick runs, links, paths, and technical tokens are indivisible.
+        // Backtick runs, email addresses, links, paths, mentions, hashtags, and technical tokens are indivisible.
+        // Dotted names may contain hyphens (docker-compose.yml) unless they start with a digit, so 3.5-4.5 stays two numbers.
+        // A digit-led hyphenated name still counts when it has a letter before the dot and ends in a lowercase label
+        // (7-eleven.com), so 10-20.Then and 7-eleven.Then stay open to rules.
         let tokens = source.matches(of: #/
             (?<ticks>\x60+)(?!\x60)(?:[^\x60]|\x60+(?!\x60))*?(?:\k<ticks>(?!\x60)|\z)
+            | \w+(?:(?:[.'’-]|\++)\w+)*@(?!\d+\.\d)(?>(?:\w+(?:-\w+)*\.(?=\w))+)[A-Za-z]{2,}(?![\w/\\-])
             | (?:[A-Za-z][A-Za-z0-9+.-]*://|www\.)[^\s\x60<>"“”]*[^\s\x60<>"“”'’.,!?;:)\]}]
             | (?:[\w.~-]+[/\\]|/|[A-Za-z]:\\)(?:[^\s\x60<>"“”]*[^\s\x60<>"“”'’.,!?;:)\]}])?
+            | (?=[\d-]*[^\W\d])\d\w*(?:-\w+)+(?:\.\w+(?:-\w+)*)*\.[a-z]{2,}(?!\w)
+            | (?!\d)\w+(?:-\w+)*(?:\.\w+(?:-\w+)*)+
             | \w+(?:\.\w+)+
             | \.\w+
+            | (?:@(?=[^\W\d])|\#(?=\d*[^\W\d]))\w+(?:[-'’]\w+)*
             | --?\w[\w-]*(?:=[^\s\x60<>"“”]*[^\s\x60<>"“”'’.,!?;:)\]}])?
             | (?<word>\w+(?:[-'’]\w+)*)
             /#)
         let fillers: Set<String> = ["um", "umm", "uh", "uhh", "er", "erm"]
-        let openingDelimiters = "\"'“‘([{"
+        let openingDelimiters = "\"'“‘([{¿¡"
         var result = ""
         var cursor = source.startIndex
         var tokenIndex = 0
@@ -75,11 +88,19 @@ struct TranscriptPolish: Sendable, Equatable {
                        followingToken.range.lowerBound < end {
                         continue
                     }
+                    // Spoken spaces around a line break would indent or trail the line.
+                    if rule.replacement.first?.isNewline == true {
+                        while result.last == " " { result.removeLast() }
+                    }
                     result += rule.replacement
-                    if let last = rule.replacement.last(where: { !$0.isWhitespace }) {
-                        sentenceStart = ".!?".contains(last)
+                    if rule.replacement.contains(where: { !$0.isWhitespace }), let last = result.lastIndex(where: { !$0.isWhitespace }) {
+                        sentenceStart = ".!?".contains(result[last]) && !endsInAbbreviation(result[...last])
                     }
                     cursor = end
+                    // A deleted word must not leave two spaces behind.
+                    if rule.replacement.isEmpty ? (result.last?.isWhitespace ?? true) : rule.replacement.last?.isNewline == true {
+                        while cursor < source.endIndex, source[cursor] == " " { cursor = source.index(after: cursor) }
+                    }
                     continue transcript
                 }
             }
@@ -87,14 +108,15 @@ struct TranscriptPolish: Sendable, Equatable {
             if let token = nextToken, token.range.contains(cursor) {
                 cursor = token.range.upperBound
                 if let word = token.output.word {
-                    if options.removeFillers && fillers.contains(word.lowercased()) {
+                    // All-caps matches are acronyms such as ER, not fillers.
+                    if options.removeFillers && fillers.contains(word.lowercased()) && word != word.uppercased() {
                         cursor = skipFillerSeparator(
                             in: source, from: cursor, result: &result,
                             sentenceStart: sentenceStart, openingDelimiters: openingDelimiters
                         )
                         continue
                     }
-                    if options.capitalizeSentences && sentenceStart,
+                    if options.capitalizeSentences && sentenceStart, !(cursor < source.endIndex && source[cursor] == "@"),
                        let first = word.first, first.isLetter, first.isLowercase,
                        word.allSatisfy({ ($0.isLetter && $0.isLowercase) || $0 == "'" || $0 == "’" }) {
                         result += first.uppercased()
@@ -137,7 +159,12 @@ struct TranscriptPolish: Sendable, Equatable {
     }
 
     private static func endsSentence(_ source: String, at index: String.Index) -> Bool {
-        index < source.endIndex && source[index].isWhitespace && ".!?".contains(source[source.index(before: index)])
+        guard index < source.endIndex, source[index].isWhitespace, ".!?".contains(source[source.index(before: index)]) else { return false }
+        return !endsInAbbreviation(source[..<index])
+    }
+
+    private static func endsInAbbreviation(_ text: Substring) -> Bool {
+        ["e.g.", "i.e.", " vs.", "vs."].contains(text.suffix(4).lowercased())
     }
 
     private static func skipFillerSeparator(
@@ -152,7 +179,7 @@ struct TranscriptPolish: Sendable, Equatable {
         while next < source.endIndex && source[next].isWhitespace && !source[next].isNewline {
             next = source.index(after: next)
         }
-        if next == source.endIndex || source[next].isNewline || ".,!?;:)]}".contains(source[next]) {
+        if next == source.endIndex || source[next].isNewline || ".,!?…;:)]}".contains(source[next]) {
             while let last = result.last, last.isWhitespace && !last.isNewline {
                 result.removeLast()
             }
@@ -162,8 +189,9 @@ struct TranscriptPolish: Sendable, Equatable {
                     result.removeLast()
                 }
             }
-            if sentenceStart, next < source.endIndex, ".!?".contains(source[next]) {
-                return source.index(after: next)
+            // A filler that was the whole sentence takes its end punctuation with it, including "..." and "…".
+            if sentenceStart {
+                while next < source.endIndex, ".!?…".contains(source[next]) { next = source.index(after: next) }
             }
             return next
         }

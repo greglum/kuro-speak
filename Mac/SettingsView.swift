@@ -1,4 +1,6 @@
 import Foundation
+import ServiceManagement
+import Shelfwake
 import SwiftUI
 
 private enum SettingsSection: String, CaseIterable, Identifiable {
@@ -25,16 +27,20 @@ struct SettingsView: View {
     let settings: MacSettings
     let history: DictationHistory
     let permissions: PermissionMonitor
+    let onShortcutCapture: @MainActor (Bool) throws -> Void
     let onShortcutChange: @MainActor (DictationShortcut) -> String?
     let onTriggerModeChange: @MainActor (DictationTriggerMode) -> Void
     let onCopyHistory: @MainActor (String) -> Void
     let onOpenOnboarding: @MainActor () -> Void
 
+    private static let loginApprovalHint = "Approve Kuro Speak in System Settings → General → Login Items & Extensions."
+
     @State private var selection: SettingsSection? = .general
-    @State private var launchAtLogin = false
+    @State private var loginStatus: SMAppService.Status = .notRegistered
     @State private var launchAtLoginError: String?
     @State private var inputDevices: [AudioInputDevice] = []
     @State private var locales: [SpeechLocaleInfo] = []
+    @State private var localesLoaded = false
     @State private var activeCanonicalLocaleID: String?
     @State private var localeTask: Task<Void, Never>?
     @State private var localeLoadToken = UUID()
@@ -43,6 +49,7 @@ struct SettingsView: View {
     @State private var downloadingLocaleID: String?
     @State private var downloadProgress: Double = 0
     @State private var localeError: String?
+    @State private var localeErrorID: String?
     @State private var historySearch = ""
     @State private var permissionsError: String?
 
@@ -56,8 +63,19 @@ struct SettingsView: View {
             detailContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        .shelfwakeTint()
         .frame(minWidth: 680, minHeight: 460)
-        .onAppear { launchAtLogin = settings.launchAtLoginEnabled; permissions.startMonitoring() }
+        .onAppear { loginStatus = settings.launchAtLoginStatus; permissions.startMonitoring() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            let status = settings.launchAtLoginStatus
+            if status != loginStatus { launchAtLoginError = nil }
+            updateLoginStatus(status)
+        }
+        .onChange(of: launchAtLoginError) { _, error in
+            if let error, loginStatus != .requiresApproval { announceForVoiceOver(error) }
+        }
+        .onChange(of: localeError) { _, error in if let error { announceForVoiceOver(error) } }
+        .onChange(of: permissionsError) { _, error in if let error { announceForVoiceOver(error) } }
         .onDisappear { permissions.stopMonitoring(); cancelLocaleTasks() }
     }
 
@@ -66,7 +84,7 @@ struct SettingsView: View {
         switch selection ?? .general {
         case .general: generalSection
         case .audioLanguage: audioLanguageSection
-        case .textDictionary: textDictionarySection
+        case .textDictionary: DictionaryRulesSettings(settings: settings)
         case .historyPrivacy: historyPrivacySection
         case .permissions: permissionsSection
         }
@@ -74,25 +92,24 @@ struct SettingsView: View {
 
     private var generalSection: some View {
         @Bindable var s = settings
-        let shortcut = Binding(
-            get: { DictationShortcut(keyCode: settings.shortcutKeyCode, carbonModifiers: settings.shortcutModifiers) },
-            set: { settings.shortcutKeyCode = $0.keyCode; settings.shortcutModifiers = $0.carbonModifiers }
-        )
+        let shortcut = settings.shortcut
         let triggerMode = Binding(
-            get: { DictationTriggerMode(rawValue: settings.triggerModeRawValue) ?? .toggle },
-            set: { settings.triggerModeRawValue = $0.rawValue; onTriggerModeChange($0) }
+            get: { settings.triggerMode },
+            set: { onTriggerModeChange($0) }
         )
         let loginToggle = Binding(
-            get: { launchAtLogin },
+            get: { loginStatus == .enabled || loginStatus == .requiresApproval },
             set: { enabled in
                 do { try settings.setLaunchAtLogin(enabled); launchAtLoginError = nil }
                 catch { launchAtLoginError = error.localizedDescription }
-                launchAtLogin = settings.launchAtLoginEnabled
+                updateLoginStatus(settings.launchAtLoginStatus)
             }
         )
         return Form {
             Section("Dictation Shortcut") {
-                LabeledContent("Shortcut") { ShortcutRecorderField(shortcut: shortcut, onChange: onShortcutChange) }
+                LabeledContent("Shortcut") {
+                    ShortcutRecorderField(shortcut: shortcut, onCaptureChange: onShortcutCapture, onChange: onShortcutChange)
+                }
                 Picker("Trigger Mode", selection: triggerMode) {
                     Text("Toggle").tag(DictationTriggerMode.toggle)
                     Text("Hold").tag(DictationTriggerMode.hold)
@@ -103,12 +120,23 @@ struct SettingsView: View {
             }
             Section("Behavior") {
                 Toggle("Launch at login", isOn: loginToggle)
-                if let launchAtLoginError { Text(launchAtLoginError).font(.caption).foregroundStyle(.red) }
+                    .accessibilityValue("Needs approval in Login Items & Extensions", isEnabled: loginStatus == .requiresApproval)
+                if loginStatus == .requiresApproval {
+                    Text(Self.loginApprovalHint)
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button("Open Login Items & Extensions", action: SMAppService.openSystemSettingsLoginItems)
+                }
+                if let launchAtLoginError, loginStatus != .requiresApproval { Text(launchAtLoginError).font(.caption).foregroundStyle(KuroDesign.errorTint) }
                 Toggle("Show live transcript in HUD", isOn: $s.showLivePreviewInHUD)
             }
             Section("Setup") { Button("Open Setup Guide", action: onOpenOnboarding) }
         }
         .formStyle(.grouped)
+    }
+
+    private func updateLoginStatus(_ status: SMAppService.Status) {
+        if status == .requiresApproval, loginStatus != status { announceForVoiceOver(Self.loginApprovalHint) }
+        loginStatus = status
     }
 
     private var audioLanguageSection: some View {
@@ -127,9 +155,10 @@ struct SettingsView: View {
                 }
             }
             Section("Dictation Language") {
-                if let localeError { Text(localeError).font(.caption).foregroundStyle(.red) }
+                if let localeError { Text(localeError).font(.caption).foregroundStyle(KuroDesign.errorTint) }
                 if locales.isEmpty {
-                    Text("Loading supported on-device languages…").foregroundStyle(.secondary)
+                    Text(localesLoaded ? "On-device dictation is unavailable on this Mac." : "Loading supported on-device languages…")
+                        .foregroundStyle(.secondary)
                 } else {
                     ForEach(locales) { localeRow($0) }
                 }
@@ -137,7 +166,7 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .onAppear { inputDevices = AudioInputDevices.availableDevices(); refreshLocales() }
-        .onDisappear { cancelLocaleTasks() }
+        .onDisappear { cancelLocaleRefresh() }
     }
 
     private func localeRow(_ info: SpeechLocaleInfo) -> some View {
@@ -146,70 +175,42 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(info.displayName)
-                    if isActive { statusPill("Active", color: .accentColor) }
-                    if info.isInstalled { statusPill("Installed", color: .green) }
+                    if isActive { statusPill("Active", color: KuroDesign.primaryTint) }
+                    if info.isInstalled { statusPill("Installed", color: KuroDesign.successTint) }
                 }
                 Text(info.id).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             if downloadingLocaleID == info.id {
-                ProgressView(value: downloadProgress, total: 1.0).frame(width: 90)
-                Text("\(Int((downloadProgress * 100).rounded()))%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                Button("Cancel") { cancelLocaleDownload() }
+                ProgressView(value: downloadProgress, total: 1.0)
+                    .frame(width: 90)
+                    .accessibilityLabel("Downloading \(info.displayName)")
+                Text("\(Int((downloadProgress * 100).rounded()))%")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Button("Cancel") {
+                    guard downloadTask != nil, downloadingLocaleID == info.id else { return }
+                    cancelLocaleDownload(); announceForVoiceOver("Download cancellation requested")
+                }
+                    .accessibilityLabel("Cancel \(info.displayName) download")
             } else {
-                if !isActive { Button("Use") { settings.localeIdentifier = info.id; activeCanonicalLocaleID = info.id } }
+                if !isActive {
+                    Button("Use") {
+                        settings.localeIdentifier = info.id; activeCanonicalLocaleID = info.id
+                        announceForVoiceOver("Dictation language set to \(info.displayName)")
+                    }
+                        .accessibilityLabel("Use \(info.displayName)")
+                }
                 if info.isInstalled && !isActive {
                     Button("Release") { startLocaleRelease(for: info) }
+                        .accessibilityLabel("Release \(info.displayName)")
                 } else if !info.isInstalled {
-                    Button("Download") { startLocaleDownload(for: info) }
+                    Button("Download") { startLocaleDownload(for: info) }.disabled(downloadingLocaleID != nil)
+                        .accessibilityLabel("Download \(info.displayName)")
                 }
             }
         }
-    }
-
-    private var textDictionarySection: some View {
-        @Bindable var s = settings
-        return Form {
-            Section("Transcript Cleanup") {
-                Toggle("Remove filler words", isOn: $s.removeFillers)
-                Toggle("Capitalize sentences", isOn: $s.capitalizeSentences)
-                Toggle("Experimental on-device AI cleanup", isOn: $s.experimentalAICleanupEnabled)
-                Label(
-                    TranscriptRewriter.isAvailable ? "On-device model available." : "On-device model unavailable on this Mac.",
-                    systemImage: TranscriptRewriter.isAvailable ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
-                )
-                .font(.caption).foregroundStyle(TranscriptRewriter.isAvailable ? .green : .orange)
-                Text("Zero-cloud: runs strictly on-device. Adjusts only punctuation and capitalization while preserving every word, number, path, and identifier.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Custom Vocabulary & Snippets") {
-                if settings.dictionaryRules.isEmpty {
-                    Text("No custom vocabulary or snippet rules yet.").foregroundStyle(.secondary)
-                } else {
-                    ForEach($s.dictionaryRules) { $rule in dictionaryRuleRow($rule) }
-                }
-                Button("Add Rule") { settings.dictionaryRules.append(DictionaryRule(trigger: "", replacement: "")) }
-            }
-        }
-        .formStyle(.grouped)
-    }
-
-    private func dictionaryRuleRow(_ rule: Binding<DictionaryRule>) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Toggle("", isOn: rule.enabled).labelsHidden()
-                TextField("Spoken trigger", text: rule.trigger)
-                TextField("Replacement", text: rule.replacement, axis: .vertical).lineLimit(rule.wrappedValue.isSnippet ? 2...5 : 1...1)
-                Button(role: .destructive) {
-                    let id = rule.wrappedValue.id; settings.dictionaryRules.removeAll { $0.id == id }
-                } label: { Image(systemName: "trash") }
-                    .buttonStyle(.borderless).accessibilityLabel("Delete rule")
-            }
-            HStack(spacing: 16) {
-                Toggle("Multiline snippet", isOn: rule.isSnippet)
-                Toggle("Case sensitive", isOn: rule.caseSensitive)
-            }.font(.caption)
-        }.padding(.vertical, 2)
     }
 
     private var historyPrivacySection: some View {
@@ -233,50 +234,30 @@ struct SettingsView: View {
                 Toggle("Restore clipboard after paste", isOn: $s.restoreClipboardAfterPaste)
                 HStack {
                     Slider(value: delayDouble, in: Double(delayRange.lowerBound)...Double(delayRange.upperBound), step: 50) { Text("Restore Delay") }
-                    Stepper("\(settings.clipboardRestoreDelayMs) ms", value: $s.clipboardRestoreDelayMs, in: delayRange, step: 50).fixedSize()
+                        .accessibilityLabel("Restore delay")
+                        .accessibilityValue("\(settings.clipboardRestoreDelayMs) milliseconds")
+                    Stepper("\(settings.clipboardRestoreDelayMs) ms", value: $s.clipboardRestoreDelayMs, in: delayRange, step: 50)
+                        .fixedSize()
+                        .accessibilityLabel("Restore delay")
+                        .accessibilityValue("\(settings.clipboardRestoreDelayMs) milliseconds")
                 }.disabled(!settings.restoreClipboardAfterPaste)
                 LabeledContent("Clipboard Access") {
                     HStack(spacing: 8) {
                         statusPill(clipboardState.text, color: clipboardState.color)
                         if permissions.clipboardRestore == .askOrDefault {
                             Button("Request Access") { permissions.requestClipboardRestoreAccess() }
+                                .accessibilityLabel("Request Clipboard access")
                         } else if permissions.clipboardRestore == .denied {
                             Button("Open Privacy Settings") { openSettings(permissions.openPrivacySettings()) }
+                                .accessibilityLabel("Open Clipboard Privacy Settings")
                         }
                     }
                 }
-                if let permissionsError { Text(permissionsError).font(.caption).foregroundStyle(.red) }
+                if let permissionsError { Text(permissionsError).font(.caption).foregroundStyle(KuroDesign.errorTint) }
             }
-            Section("Recent History") {
-                HStack {
-                    TextField("Search history", text: $historySearch)
-                    Button("Clear All", role: .destructive) { history.clear() }.disabled(history.entries.isEmpty)
-                }
-                if filteredHistory.isEmpty {
-                    Text(history.entries.isEmpty ? "No dictations recorded yet." : "No matching entries.").foregroundStyle(.secondary)
-                } else {
-                    ForEach(filteredHistory) { historyEntryRow($0) }
-                }
-            }
+            RecentHistorySettings(history: history, search: $historySearch, onCopy: onCopyHistory)
         }
         .formStyle(.grouped)
-    }
-
-    private func historyEntryRow(_ entry: DictationHistoryEntry) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(entry.text).lineLimit(3)
-            HStack(spacing: 8) {
-                Text(entry.timestamp.formatted(date: .abbreviated, time: .shortened))
-                Text(entry.localeIdentifier)
-                if let app = entry.destinationApp, !app.isEmpty { Text(app) }
-                Text(entry.outcomeLabel)
-                Spacer()
-                Button("Copy") { onCopyHistory(entry.text) }
-                Button("Delete", role: .destructive) { history.remove(id: entry.id) }
-            }
-            .font(.caption).foregroundStyle(.secondary)
-        }
-        .padding(.vertical, 2)
     }
 
     private var permissionsSection: some View {
@@ -285,25 +266,37 @@ struct SettingsView: View {
                 Section {
                     GroupBox {
                         Label("Secure Input is active in another app. Global shortcuts and automatic paste are paused until that field loses focus.", systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
+                            .foregroundStyle(KuroDesign.warningTint).frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
             Section("System Permissions") {
                 permissionRow("Microphone", state: micState) {
                     if permissions.microphone == .notDetermined {
-                        Button("Request") { Task { _ = await permissions.requestMicrophoneAccess() } }
-                    } else { Button("Open Settings") { openSettings(permissions.openMicrophoneSettings()) } }
+                        Button("Request") { Task { await permissions.requestMicrophoneAccessAnnounced() } }
+                            .accessibilityLabel("Request Microphone access")
+                    } else {
+                        Button("Open Settings") { openSettings(permissions.openMicrophoneSettings()) }
+                            .accessibilityLabel("Open Microphone Settings")
+                    }
                 }
-                permissionRow("Accessibility", state: (permissions.accessibilityGranted ? "Granted" : "Not Granted", permissions.accessibilityGranted ? .green : .orange)) {
-                    if !permissions.accessibilityGranted { Button("Request") { permissions.promptAccessibilityAccess() } }
+                permissionRow("Accessibility", state: (permissions.accessibilityGranted ? "Granted" : "Not Granted", permissions.accessibilityGranted ? KuroDesign.successTint : KuroDesign.warningTint)) {
+                    if !permissions.accessibilityGranted {
+                        Button("Request") { permissions.promptAccessibilityAccess() }
+                            .accessibilityLabel("Request Accessibility access")
+                    }
                     Button("Open Settings") { openSettings(permissions.openAccessibilitySettings()) }
+                        .accessibilityLabel("Open Accessibility Settings")
                 }
                 permissionRow("Clipboard Restore", state: clipboardState) {
-                    if permissions.clipboardRestore == .askOrDefault { Button("Request Access") { permissions.requestClipboardRestoreAccess() } }
+                    if permissions.clipboardRestore == .askOrDefault {
+                        Button("Request Access") { permissions.requestClipboardRestoreAccess() }
+                            .accessibilityLabel("Request Clipboard access")
+                    }
                     Button("Open Settings") { openSettings(permissions.openPrivacySettings()) }
+                        .accessibilityLabel("Open Clipboard Settings")
                 }
-                if let permissionsError { Text(permissionsError).font(.caption).foregroundStyle(.red) }
+                if let permissionsError { Text(permissionsError).font(.caption).foregroundStyle(KuroDesign.errorTint) }
             }
         }
         .formStyle(.grouped)
@@ -319,28 +312,20 @@ struct SettingsView: View {
             .background(Capsule().fill(color.opacity(0.14)))
     }
 
-    private var filteredHistory: [DictationHistoryEntry] {
-        let query = historySearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return history.entries }
-        return history.entries.filter {
-            $0.text.localizedCaseInsensitiveContains(query) || ($0.destinationApp ?? "").localizedCaseInsensitiveContains(query)
-        }
-    }
-
     private var micState: (text: String, color: Color) {
         switch permissions.microphone {
-        case .notDetermined: ("Not Determined", .secondary)
-        case .granted: ("Granted", .green)
-        case .denied: ("Denied", .red)
-        case .restricted: ("Restricted", .red)
+        case .notDetermined: ("Not Requested", .secondary)
+        case .granted: ("Granted", KuroDesign.successTint)
+        case .denied: ("Denied", KuroDesign.errorTint)
+        case .restricted: ("Restricted", KuroDesign.errorTint)
         }
     }
 
     private var clipboardState: (text: String, color: Color) {
         switch permissions.clipboardRestore {
-        case .alwaysAllow: ("Always Allow", .green)
-        case .askOrDefault: ("Ask or Default", .orange)
-        case .denied: ("Denied", .red)
+        case .alwaysAllow: ("Always Allow", KuroDesign.successTint)
+        case .askOrDefault: ("Ask", KuroDesign.warningTint)
+        case .denied: ("Denied", KuroDesign.errorTint)
         }
     }
 
@@ -358,7 +343,6 @@ struct SettingsView: View {
         let token = UUID()
         localeLoadToken = token
         localeTask = Task {
-            guard !Task.isCancelled, localeLoadToken == token else { return }
             await SpeechAssets.releaseReservation(for: info.locale)
             guard !Task.isCancelled, localeLoadToken == token else { return }
             await loadLocales(token: token)
@@ -372,6 +356,8 @@ struct SettingsView: View {
         let (list, resolved) = await (fetched, canonical)
         guard !Task.isCancelled, localeLoadToken == token else { return }
         locales = list
+        localesLoaded = true
+        if list.contains(where: { $0.id == localeErrorID && $0.isInstalled }) { localeError = nil }
         if settings.localeIdentifier == requestedLocale {
             activeCanonicalLocaleID = resolved?.identifier
         }
@@ -391,16 +377,18 @@ struct SettingsView: View {
                 }
             }
             do {
-                _ = try await SpeechAssets.ensureInstalled(locale: info.locale) { progress in
+                _ = try await SpeechAssets.ensureInstalled(locale: info.locale, keeping: settings.localeIdentifier) { progress in
                     guard downloadToken == token else { return }
                     downloadProgress = progress
                 }
                 guard !Task.isCancelled, downloadToken == token else { return }
+                announceForVoiceOver("\(info.displayName) downloaded")
                 refreshLocales()
             } catch is CancellationError {
             } catch {
                 guard downloadToken == token else { return }
-                localeError = error.localizedDescription
+                localeErrorID = info.id
+                localeError = "\(info.displayName): \(error.localizedDescription)"
             }
         }
     }
@@ -409,7 +397,11 @@ struct SettingsView: View {
         downloadTask?.cancel(); downloadTask = nil; downloadToken = nil; downloadingLocaleID = nil; downloadProgress = 0
     }
 
+    private func cancelLocaleRefresh() {
+        localeTask?.cancel(); localeTask = nil; localeLoadToken = UUID()
+    }
+
     private func cancelLocaleTasks() {
-        localeTask?.cancel(); localeTask = nil; localeLoadToken = UUID(); cancelLocaleDownload()
+        cancelLocaleRefresh(); cancelLocaleDownload()
     }
 }

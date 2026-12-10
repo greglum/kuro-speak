@@ -2,11 +2,7 @@ import Foundation
 @preconcurrency import AVFoundation
 import CoreMedia
 import Speech
-
-// Producers transfer each buffer without mutating or reusing its storage afterward.
-struct StreamingPCMChunk: @unchecked Sendable {
-    let buffer: AVAudioPCMBuffer
-}
+import Synchronization
 
 struct StreamingConfig: Sendable {
     var locale: Locale
@@ -19,6 +15,8 @@ final class StreamingSpeechSession {
     private static let options = SpeechAnalyzer.Options(priority: .userInitiated, modelRetention: .lingering)
 
     isolated deinit { task?.cancel() }
+
+    func requestCancel() { task?.cancel() }
 
     static func prewarm(locale: Locale) async {
         guard !Task.isCancelled else { return }
@@ -41,7 +39,7 @@ final class StreamingSpeechSession {
     func run(
         config: StreamingConfig,
         inputFormat: AVAudioFormat,
-        chunks: AsyncStream<StreamingPCMChunk>,
+        chunks: AsyncStream<CapturedAudioBuffer>,
         onVolatile: (@MainActor (String) -> Void)? = nil,
         onFailure: (@MainActor (Error) -> Void)? = nil
     ) -> (finish: @MainActor () async throws -> String, cancel: @MainActor () async -> Void) {
@@ -70,6 +68,7 @@ final class StreamingSpeechSession {
                 }
             },
             cancel: {
+                stopContinuation.finish()
                 task.cancel()
                 _ = await task.result
             }
@@ -79,7 +78,7 @@ final class StreamingSpeechSession {
     private static func transcribe(
         config: StreamingConfig,
         inputFormat: AVAudioFormat,
-        chunks: AsyncStream<StreamingPCMChunk>,
+        chunks: AsyncStream<CapturedAudioBuffer>,
         stop: AsyncStream<Void>,
         onVolatile: (@MainActor (String) -> Void)?
     ) async throws -> String {
@@ -108,7 +107,8 @@ final class StreamingSpeechSession {
             }
 
             let (input, continuation) = AsyncStream<AnalyzerInput>.makeStream()
-            return try await withThrowingTaskGroup(of: String?.self) { group in
+            let finalized = FinalizedText()
+            do { return try await withThrowingTaskGroup(of: String?.self) { group in
                 group.addTask {
                     defer { continuation.finish() }
                     var feed = PCMFeed(format: format, continuation: continuation)
@@ -139,6 +139,7 @@ final class StreamingSpeechSession {
                         let text = String(result.text.characters)
                         if result.isFinal {
                             committed += text
+                            finalized.set(committed)
                             pendingVolatile = ""
                         } else {
                             pendingVolatile = text
@@ -166,11 +167,36 @@ final class StreamingSpeechSession {
                     await analyzer.cancelAndFinishNow()
                     throw error
                 }
+            } } catch {
+                // Read the finalized text only after the group has joined the results task.
+                throw PartialTranscriptError.wrapping(error, finalized: finalized.value)
             }
         } onCancel: {
             Task { await analyzer.cancelAndFinishNow() }
         }
     }
+}
+
+/// A recognizer failure after some speech was finalized, so that text can still reach copy recovery.
+struct PartialTranscriptError: LocalizedError {
+    let finalized: String
+    let underlying: any Error
+
+    var errorDescription: String? { underlying.localizedDescription }
+
+    /// Keeps cancellation, empty recordings, and failures before any final result unchanged.
+    static func wrapping(_ error: any Error, finalized: String) -> any Error {
+        let text = finalized.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty || Task.isCancelled || error is CancellationError || error is PartialTranscriptError { return error }
+        if let dictationError = error as? DictationError, case .emptyRecording = dictationError { return error }
+        return PartialTranscriptError(finalized: text, underlying: error)
+    }
+}
+
+private final class FinalizedText: Sendable {
+    private let storage = Mutex("")
+    var value: String { storage.withLock { $0 } }
+    func set(_ text: String) { storage.withLock { $0 = text } }
 }
 
 private enum StreamingError: LocalizedError {
@@ -184,7 +210,7 @@ private enum StreamingError: LocalizedError {
     }
 }
 
-private struct PCMFeed {
+struct PCMFeed {
     let format: AVAudioFormat
     let continuation: AsyncStream<AnalyzerInput>.Continuation
     private var converter: AVAudioConverter?
@@ -198,17 +224,90 @@ private struct PCMFeed {
 
     mutating func append(_ buffer: AVAudioPCMBuffer) throws {
         guard buffer.frameLength > 0 else { return }
-        if buffer.format == format {
+        let input = (format.channelCount == 1 && buffer.format.channelCount > 1)
+            ? (Self.monoDownmix(buffer) ?? buffer)
+            : buffer
+        if input.format == format {
             try flush()
-            yield(buffer, startTime: nil)
+            yield(input, startTime: nil)
             return
         }
-        if converter?.inputFormat != buffer.format {
+        if converter?.inputFormat != input.format {
             try flush()
-            converter = AVAudioConverter(from: buffer.format, to: format)
+            let next = AVAudioConverter(from: input.format, to: format)
+            if input.format.channelCount > format.channelCount {
+                next?.downmix = true
+            }
+            converter = next
         }
         guard let converter else { throw StreamingError.audioConversionFailed }
-        try convert(buffer, using: converter)
+        try convert(input, using: converter)
+    }
+
+    static func monoDownmix(_ source: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        let frameCount = Int(source.frameLength)
+        let channels = Int(source.format.channelCount)
+        guard frameCount > 0 else { return nil }
+        guard channels > 1 else { return source }
+        guard let monoFormat = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: source.format.sampleRate,
+            channels: 1,
+            interleaved: false
+        ),
+        let output = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: source.frameLength),
+        let dst = output.floatChannelData?[0] else {
+            return nil
+        }
+        output.frameLength = source.frameLength
+        let interleaved = source.format.isInterleaved
+        let scale = Double(channels)
+        if let src = source.floatChannelData {
+            mixToMono(src: src, dst: dst, frameCount: frameCount, channels: channels, interleaved: interleaved, scale: scale) {
+                $0.isFinite ? Double($0) : 0
+            }
+        } else if let src = source.int16ChannelData {
+            mixToMono(src: src, dst: dst, frameCount: frameCount, channels: channels, interleaved: interleaved, scale: scale) {
+                Double($0) / 32768.0
+            }
+        } else if let src = source.int32ChannelData {
+            mixToMono(src: src, dst: dst, frameCount: frameCount, channels: channels, interleaved: interleaved, scale: scale) {
+                Double($0) / 2_147_483_648.0
+            }
+        } else {
+            return nil
+        }
+        return output
+    }
+
+    private static func mixToMono<Sample>(
+        src: UnsafePointer<UnsafeMutablePointer<Sample>>,
+        dst: UnsafeMutablePointer<Float>,
+        frameCount: Int,
+        channels: Int,
+        interleaved: Bool,
+        scale: Double,
+        normalize: (Sample) -> Double
+    ) {
+        if interleaved {
+            let samples = src[0]
+            for frame in 0..<frameCount {
+                let base = frame * channels
+                var sum = 0.0
+                for ch in 0..<channels {
+                    sum += normalize(samples[base + ch])
+                }
+                dst[frame] = Float(min(max(sum / scale, -1.0), 1.0))
+            }
+        } else {
+            for frame in 0..<frameCount {
+                var sum = 0.0
+                for ch in 0..<channels {
+                    sum += normalize(src[ch][frame])
+                }
+                dst[frame] = Float(min(max(sum / scale, -1.0), 1.0))
+            }
+        }
     }
 
     mutating func flush() throws {

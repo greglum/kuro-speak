@@ -63,9 +63,15 @@ func runTranscriptPolishChecks() throws {
         ("(um, hello)", "(hello)"),
         ("\"um, hello\"", "\"hello\""),
         ("run --mode=um --out=/tmp/um", "run --mode=um --out=/tmp/um"),
+        ("I went to the ER yesterday", "I went to the ER yesterday"),
+        ("UM, UH and ERM stay. Um, erm go", "UM, UH and ERM stay. go"),
     ] {
         try expect(source, expected, options: fillers)
     }
+
+    let emptyRule = TranscriptPolish.Options(rules: [.init(trigger: "like", replacement: "")])
+    try expect("I like pizza", "I pizza", options: emptyRule)
+    try expect("euh ? oui", "! oui", options: .init(rules: [.init(trigger: "euh", replacement: ""), .init(trigger: "?", replacement: "!")]))
 
     let fillersAndCapitals = TranscriptPolish.Options(removeFillers: true, capitalizeSentences: true)
     try expect("Um, hello", "Hello", options: fillersAndCapitals)
@@ -77,6 +83,24 @@ func runTranscriptPolishChecks() throws {
     )
 
     let capitals: TranscriptPolish.Options = .init(capitalizeSentences: true)
+    try expect("use a tool, e.g. the linter. apples vs. oranges. mail greg@example.com. greg@example.com works.",
+               "Use a tool, e.g. the linter. Apples vs. oranges. Mail greg@example.com. greg@example.com works.", options: capitals)
+    try expect("apples versus oranges. thanks see you", "Apples vs. oranges. Thanks. See you", options: .init(
+        rules: [.init(trigger: "versus", replacement: "vs."), .init(trigger: "thanks", replacement: "Thanks.")], capitalizeSentences: true))
+    try expect("follow @maria and maria on #nyc and #2fa, issue #1", "follow @maria and María on #nyc and #2fa, issue #one", options: .init(rules: [
+        .init(trigger: "maria", replacement: "María"), .init(trigger: "nyc", replacement: "New York City"),
+        .init(trigger: "2fa", replacement: "two-factor"), .init(trigger: "1", replacement: "one")]))
+    try expect("support mail support@example.com", "help mail support@example.com", options: .init(rules: [.init(trigger: "support", replacement: "help")]))
+    try expect("mail o'connor@example.com", "mail o'connor@example.com", options: .init(rules: [.init(trigger: "o'connor", replacement: "editor")]))
+    try expect("mail o’connor@example.com", "mail o’connor@example.com", options: .init(rules: [.init(trigger: "o’connor", replacement: "editor")]))
+    try expect("edit docker-compose.yml", "edit docker-compose.yml", options: .init(rules: [.init(trigger: "docker-compose", replacement: "Docker Compose")]))
+    try expect("open 7-eleven.com", "open 7-eleven.com", options: .init(rules: [.init(trigger: "7-eleven", replacement: "7 Eleven")]))
+    try expect("add lodash@4.17.21", "add lodash-es@4.17.21", options: .init(rules: [.init(trigger: "lodash", replacement: "lodash-es")]))
+    let whole = TranscriptPolish.Options(rules: [.init(trigger: "owner@example.com", replacement: "other@example.com")])
+    try expect("open owner@example.com/notes", "open owner@example.com/notes", options: whole)
+    try expect("open owner@example.com.br/notes", "open owner@example.com.br/notes", options: whole)
+    try expect("hello new line world", "hello\nworld", options: .init(rules: [.init(trigger: "new line", replacement: "\n", isSnippet: true)]))
+    try expect("Um... I think so. Um… yes.", "I think so. yes.", options: .init(removeFillers: true))
     try expect("review this. send it! ready? yes", "Review this. Send it! Ready? Yes", options: capitals)
     try expect(
         "macOS works. iOS works. camelCase stays. snake_case stays. kebab-case stays. -v works. https://example.com/uh. `lower` stays. /tmp/um stays. next",

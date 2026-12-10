@@ -1,6 +1,8 @@
 # Kuro Speak Desktop design
 
-Kuro Speak 1.0 is a quiet menu bar utility for macOS 26 Tahoe. Start dictation from the editor and keep typing focus there. The menu bar is the entry point. A small floating pill shows what is happening and offers the next action. Settings and the Setup Guide open in their own windows.
+Kuro Speak turns speech into text on your device, with a macOS menu bar HUD that keeps your editor focused and an iOS companion keyboard for dictating in other apps.
+
+A small floating pill shows what is happening and offers the next action. Settings and the Setup Guide open in their own windows.
 
 ## Where each task lives
 
@@ -11,23 +13,26 @@ Kuro Speak 1.0 is a quiet menu bar utility for macOS 26 Tahoe. Start dictation f
 
 ## HUD states and feedback
 
-The seven phases are `hidden`, `preparing`, `recording`, `transcribing`, `delivered`, `recovery`, and `error`. Preparing and transcribing show short status text, progress, and Cancel. Recording shows an elapsed time and limit, input level, Finish, and Cancel. The meter updates about 15 Hz on a 66 ms timer. Optional live preview combines committed speech with the latest volatile result, so words can change while you speak. The warning tint marks the final 15 seconds of the three-minute recording limit.
+The seven phases are `hidden`, `preparing`, `recording`, `transcribing`, `delivered`, `recovery`, and `error`. Preparing and transcribing show short status text, progress, and Cancel. Recording shows an elapsed time and limit, input level, Finish, and Cancel. If the saved microphone cannot be used, it also shows that the system default input is recording, and VoiceOver hears this when transcription starts. The meter updates about 15 Hz on a 66 ms timer. Optional live preview combines committed speech with the latest volatile result, so words can change while you speak. The warning tint marks the final 15 seconds of the three-minute recording limit.
 
-Delivered and error messages hide after 1.6 s and 4 s, respectively. Recovery displays the pending transcript with Retry, Dismiss, and Copy. The controller expires it after 45 s. Meter and timer ticks preserve the HUD's state identity, so they do not trigger a crossfade.
+Delivered and error messages hide after 1.6 s and 4 s, respectively. Recovery displays the pending transcript with Dismiss, Copy, and Retry when retrying is safe. The controller expires it after 45 s. Meter and timer ticks preserve the HUD's state identity, so they do not trigger a crossfade.
 
 ## Tokens and system preferences
 
-`KuroDesign` in `Mac/DesignTokens.swift` defines spacing in points (`xs` 4, `sm` 8, `md` 12, `lg` 16, `xl` 24) and corner radii (`pill` 22, `card` 14, `control` 8). HUD text and the hairline border use the system label, secondary label, and separator colors. Accent colors resolve against the current light, dark, or higher contrast appearance.
+`KuroDesign` in `Mac/DesignTokens.swift` defines spacing in points (`xs` 4, `sm` 8, `md` 12, `lg` 16) and the corner radius (`pill` 22). HUD text and borders use system colors. Status and focus colors come from Shelfwake Oceanic. Settings, Setup Guide, and the iOS companion use `.shelfwakeTint()` with native forms, navigation, and Liquid Glass. Shelfwake colors adapt to light, dark, and Increase Contrast.
 
 | Token | Light | Dark | High contrast light | High contrast dark |
 | --- | --- | --- | --- | --- |
 | `recordingTint` | `0xE5484D` | `0xEC6467` | `0xB4232A` | `0xFF8A8C` |
-| `warningTint` | `0xB45309` | `0xF59E0B` | `0x9A4D00` | `0xFFC14D` |
-| `successTint` | `0x16A34A` | `0x22C55E` | `0x0B6B2F` | `0x5BE38A` |
-| `errorTint` | `0xDC2626` | `0xF05252` | `0xA31515` | `0xFF8080` |
+| `primaryTint` | `0x176359` | `0x80CEBC` | `0x0D4A42` | `0x9EE5D5` |
+| `warningTint` | `0x854D00` | `0xF2C15A` | `0x663900` | `0xFFD578` |
+| `successTint` | `0x1C6642` | `0x7DD9A8` | `0x0F4D2F` | `0x9BE8BE` |
+| `errorTint` | `0x9F2D28` | `0xFFAAA5` | `0x7F1B17` | `0xFFC4C0` |
 
 The darker light warning tint targets WCAG AA text contrast on translucent light surfaces. Check the timer against the rendered background when changing the tint or material.
 
+- **Recording LED.** `recordingTint` is a Shelfwake exception for the HUD's live mic dot and level meter. The familiar red signal shows the mic is recording. The Finish button and errors use Shelfwake's danger color.
+- **iOS companion.** The native form gives the current session or recording action one prominent Oceanic button. Cancel and End Keyboard Session stay secondary. Transcript results and recovery have their own section.
 - **Material.** The HUD uses regular `.glassEffect` on a rounded pill, with `.glass` and `.glassProminent` buttons. Reduce Transparency switches the HUD to `.windowBackgroundColor` with a one-point hairline and changes the buttons to `.bordered` and `.borderedProminent`.
 - **Motion.** The panel enters in 0.16 s, state crossfades take 0.12 s, and the level meter responds in 0.08 s. Reduce Motion swaps states immediately and uses fixed-height bars whose lit count follows the input level. There is no continuous idle shimmer.
 - **Speech and focus.** VoiceOver status announcements are gated off during recording and active audio capture to keep them out of the microphone. The meter exposes a spoken percent and the timer a spoken duration. Settings and the Setup Guide show Secure Input warnings. The insertion layer checks Secure Input before targeting or delivering text.

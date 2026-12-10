@@ -3,42 +3,37 @@ import Darwin
 import Foundation
 import Speech
 
-enum DictationError: LocalizedError {
-    case microphoneDenied, microphoneUnavailable, microphoneInterrupted, modelUnavailable, emptyRecording
-    case sharedContainerUnavailable
-
-    var errorDescription: String? {
-        switch self {
-        case .microphoneDenied: "Allow microphone access in Settings, then try again."
-        case .microphoneUnavailable: "No microphone is available."
-        case .microphoneInterrupted: "The microphone stopped. Start a new recording."
-        case .modelUnavailable: "On-device English transcription is unavailable on this device."
-        case .emptyRecording: "No speech was recognized. Try again."
-        case .sharedContainerUnavailable: "Keyboard sharing is unavailable. Check the app group and signing."
-        }
-    }
-}
-
 enum LocalSpeech {
     static func transcriber() throws -> SpeechTranscriber {
         guard SpeechTranscriber.isAvailable else { throw DictationError.modelUnavailable }
         return SpeechTranscriber(locale: Locale(identifier: "en-US"), preset: .transcription)
     }
 
-    static func prepare() async throws {
+    /// `onInstall` runs only when speech files must be installed, just before the install starts.
+    static func prepare(onInstall: @Sendable () async -> Void = {}) async throws {
         let modules = [try transcriber()]
+        try Task.checkCancellation()
         if let request = try await AssetInventory.assetInstallationRequest(supporting: modules) {
-            try await request.downloadAndInstall()
+            let progress = request.progress
+            await onInstall()
+            try await withTaskCancellationHandler {
+                try Task.checkCancellation()
+                try await request.downloadAndInstall()
+            } onCancel: {
+                progress.cancel()
+            }
         }
+        try Task.checkCancellation()
     }
 
-    static func transcribe(_ url: URL) async throws -> String {
+    /// `partial` means the recognizer failed after finalizing some text; that text is for copying only.
+    static func transcribe(_ url: URL) async throws -> (text: String, partial: Bool) {
         try Task.checkCancellation()
         let audio = try AVAudioFile(forReading: url)
         guard audio.length > 0 else { throw DictationError.emptyRecording }
         let transcriber = try transcriber()
         let analyzer = SpeechAnalyzer(modules: [transcriber])
-        let collector = Task { try await collect(from: transcriber) }
+        let collector = Task { await collect(from: transcriber) }
         defer { collector.cancel() }
         return try await withTaskCancellationHandler {
             do {
@@ -48,14 +43,18 @@ enum LocalSpeech {
                 }
                 try Task.checkCancellation()
                 try await analyzer.finalizeAndFinish(through: lastSample)
-                let text = try await collector.value
+                let (text, failure) = await collector.value
                 try Task.checkCancellation()
+                if let failure { throw failure }
                 guard !text.isEmpty else { throw DictationError.emptyRecording }
-                return text
+                return (text, false)
             } catch {
                 await analyzer.cancelAndFinishNow()
                 collector.cancel()
-                throw error
+                let text = await collector.value.text
+                try Task.checkCancellation()
+                guard !text.isEmpty else { throw error }
+                return (text, true)
             }
         } onCancel: {
             collector.cancel()
@@ -63,12 +62,17 @@ enum LocalSpeech {
         }
     }
 
-    private static func collect(from transcriber: SpeechTranscriber) async throws -> String {
+    private static func collect(from transcriber: SpeechTranscriber) async -> (text: String, failure: (any Error)?) {
         var text = ""
-        for try await result in transcriber.results where result.isFinal {
-            text += String(result.text.characters)
+        var failure: (any Error)?
+        do {
+            for try await result in transcriber.results where result.isFinal {
+                text += String(result.text.characters)
+            }
+        } catch {
+            failure = error
         }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (text.trimmingCharacters(in: .whitespacesAndNewlines), failure)
     }
 }
 
@@ -92,11 +96,7 @@ final class DictationMicrophone {
     }
 
     isolated deinit {
-        tearDownEngine()
-        try? recording.close()
-        if let fileURL {
-            try? FileManager.default.removeItem(at: fileURL)
-        }
+        deactivate()
     }
 
     // Audio callbacks run off the main actor; keeping this nonisolated avoids a Swift 6 trap.
@@ -183,9 +183,9 @@ final class DictationMicrophone {
     func finish() throws -> URL {
         guard let url = fileURL else { throw DictationError.emptyRecording }
         fileURL = nil
+        // Closing works after the engine has stopped, so an interrupted recording survives.
         do {
             try recording.close()
-            guard isActive else { throw DictationError.microphoneInterrupted }
             return url
         } catch {
             try? FileManager.default.removeItem(at: url)
@@ -211,10 +211,6 @@ final class DictationMicrophone {
             let parts = url.deletingPathExtension().lastPathComponent.split(separator: "-", maxSplits: 1)
             guard parts.count == 2, let pid = pid_t(parts[0]), pid > 0, pid != getpid(),
                   UUID(uuidString: String(parts[1])) != nil else { continue }
-            #if os(macOS)
-            // A separately launched Mac app can still own its recording.
-            guard kill(pid, 0) == -1, errno == ESRCH else { continue }
-            #endif
             try? manager.removeItem(at: url)
         }
     }

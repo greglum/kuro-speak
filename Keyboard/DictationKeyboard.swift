@@ -22,7 +22,9 @@ final class DictationKeyboard: UIInputViewController {
     private var poller: Task<Void, Never>?
     var displayedTicket: UUID?
     var pressedTickets: [Control: UUID] = [:]
-    var requested: (ticket: UUID, action: KeyboardSession.Command.Action, until: ContinuousClock.Instant)?
+    /// What the main button would do at touch-down, so a release after Retry expires or changes cannot run another action.
+    var pressedIntent: Control?
+    var requested: (ticket: UUID, status: String, button: String, until: ContinuousClock.Instant)?
     var pendingInsertion: InsertionRequest?
     var isVisible = false
     private var globeControl: (button: UIButton, width: NSLayoutConstraint)?
@@ -177,6 +179,7 @@ final class DictationKeyboard: UIInputViewController {
         stopDeleteRepeat()
         lastAnnouncement = nil
         pressedTickets.removeAll()
+        pressedIntent = nil
         pendingInsertion = nil
         completedInsertion = nil
         sendError = nil
@@ -208,10 +211,17 @@ final class DictationKeyboard: UIInputViewController {
     }
 
     private func configure(_ button: UIButton, for control: Control) {
-        button.setContentHuggingPriority(.required, for: .horizontal)
+        button.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
-        button.addAction(UIAction { [weak self] _ in self?.pressedTickets[control] = self?.displayedTicket }, for: .touchDown)
-        button.addAction(UIAction { [weak self] _ in self?.pressedTickets[control] = nil }, for: [.touchCancel, .touchUpOutside])
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        button.addAction(UIAction { [weak self] _ in
+            self?.pressedTickets[control] = self?.displayedTicket
+            if control == .dictate { self?.pressedIntent = self?.intent(for: .dictate) }
+        }, for: .touchDown)
+        button.addAction(UIAction { [weak self] _ in
+            self?.pressedTickets[control] = nil
+            if control == .dictate { self?.pressedIntent = nil }
+        }, for: [.touchCancel, .touchUpOutside])
         button.addAction(UIAction { [weak self] _ in self?.perform(control) }, for: .touchUpInside)
     }
 

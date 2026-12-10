@@ -18,8 +18,10 @@ struct PromptDictationMac: App {
             }
             if dictation.pendingText != nil {
                 Button("Copy Transcript") { dictation.copy() }
-                Button("Retry Insert") { dictation.retryInsert() }
-                Button("Discard Transcript") { dictation.discard() }
+                if dictation.canRetryInsert {
+                    Button("Retry Insert") { dictation.retryInsert() }
+                }
+                Button("Dismiss Transcript") { dictation.discard() }
             }
             if !dictation.accessibilityEnabled {
                 Button("Enable Insertion in Other Apps") { dictation.requestAccessibility() }
@@ -42,7 +44,7 @@ struct PromptDictationMac: App {
                         }
                     }
                     Divider()
-                    Button("Clear History") { dictation.history.clear() }
+                    Button("Clear History") { dictation.history.clear(); announceForVoiceOver("Recent dictations cleared") }
                 }
             }
             Divider()

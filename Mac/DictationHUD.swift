@@ -7,7 +7,7 @@ final class DictationHUDState {
     enum Phase: Equatable {
         case hidden
         case preparing(message: String)
-        case recording(elapsedSeconds: Int, limitSeconds: Int, level: Float, livePreview: String, showLivePreview: Bool, escapeCancelAvailable: Bool)
+        case recording(elapsedSeconds: Int, limitSeconds: Int, level: Float, livePreview: String, showLivePreview: Bool, escapeCancelAvailable: Bool, inputNotice: String? = nil)
         case transcribing(message: String)
         case delivered(message: String)
         case recovery(status: String, preview: String)
@@ -18,11 +18,19 @@ final class DictationHUDState {
             switch self {
             case .hidden: 0
             case .preparing: 1
-            case .recording(_, _, _, let preview, let show, _): show && !preview.isEmpty ? 3 : 2
+            case .recording(_, _, _, let preview, let show, _, _): show && !preview.isEmpty ? 3 : 2
             case .transcribing: 4
             case .delivered: 5
             case .recovery: 6
             case .error: 7
+            }
+        }
+
+        var usesExpandedWidth: Bool {
+            switch self {
+            case .recording(_, _, _, let preview, let show, _, let notice): (show && !preview.isEmpty) || notice != nil
+            case .recovery: true
+            default: false
             }
         }
     }
@@ -33,6 +41,7 @@ final class DictationHUDState {
     var onCopyRecovery: (@MainActor () -> Void)?
     var onDiscardRecovery: (@MainActor () -> Void)?
     var onRetryInsert: (@MainActor () -> Void)?
+    var retryAvailable = true
 }
 
 /// Shows the HUD without activating Kuro Speak, so the user's editor keeps focus.
@@ -46,6 +55,11 @@ final class DictationHUDState {
 
     var isVisible: Bool { panel?.isVisible ?? false }
     var currentPhase: DictationHUDState.Phase { state.phase }
+    /// Hides Retry when inserting again could duplicate text or cannot help.
+    var retryAvailable: Bool {
+        get { state.retryAvailable }
+        set { state.retryAvailable = newValue }
+    }
 
     init(deliveredAutoHide: Duration = .milliseconds(1600), errorAutoHide: Duration = .milliseconds(4000)) {
         self.deliveredAutoHide = deliveredAutoHide
@@ -196,7 +210,7 @@ private struct DictationHUDView: View {
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: KuroDesign.pill, style: .continuous) }
 
     var body: some View {
-        let maxWidth = [3, 6].contains(state.phase.caseKey) ? KuroDesign.hudExpandedMaxWidth : KuroDesign.hudMaxWidth
+        let maxWidth = state.phase.usesExpandedWidth ? KuroDesign.hudExpandedMaxWidth : KuroDesign.hudMaxWidth
         ClampedWidth(min: KuroDesign.hudMinWidth, max: maxWidth) {
             ZStack { content.id(state.phase.caseKey).transition(.opacity) }
                 .padding(.horizontal, KuroDesign.lg)
@@ -220,8 +234,15 @@ private struct DictationHUDView: View {
         case .hidden: EmptyView()
         case .preparing(let message), .transcribing(let message):
             compact(message, cancellable: true) { ProgressView().controlSize(.small) }
-        case let .recording(elapsed, limit, level, preview, showPreview, escape):
+        case let .recording(elapsed, limit, level, preview, showPreview, escape, notice):
             VStack(alignment: .leading, spacing: KuroDesign.sm) {
+                if let notice {
+                    HStack(spacing: KuroDesign.sm) {
+                        symbol("exclamationmark.triangle.fill", KuroDesign.warningTint)
+                        Text(notice).font(.caption).lineLimit(2)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
                 if showPreview && !preview.isEmpty {
                     secondaryLines(preview, label: "Live preview").truncationMode(.head)
                 }
@@ -244,9 +265,9 @@ private struct DictationHUDView: View {
                 .font(.system(.callout, design: .monospaced).weight(.medium)).monospacedDigit()
                 .foregroundStyle(warning ? KuroDesign.warningTint : KuroDesign.primaryText)
                 .accessibilityLabel("Recording time").accessibilityValue("\(spoken(elapsed)) of \(spoken(limit))")
-            LevelMeter(level: sanitizedLevel(level), reduceMotion: reduceMotion)
+            LevelMeter(level: level, reduceMotion: reduceMotion)
             Spacer(minLength: KuroDesign.xs)
-            action("Finish", "stop.fill", prominent: true, hint: "Stops recording and transcribes it.") { state.onStop?() }
+            action("Finish", "stop.fill", prominent: true, tint: KuroDesign.errorTint, foreground: KuroDesign.errorForeground, hint: "Stops recording and transcribes it.") { state.onStop?() }
             action("Cancel", "xmark", badge: escape ? "esc" : nil,
                    hint: escape ? "Discards the recording. You can also press Escape." : "Discards the recording.") {
                 state.onCancel?()
@@ -264,11 +285,11 @@ private struct DictationHUDView: View {
             secondaryLines(preview, label: "Transcript")
             HStack(spacing: KuroDesign.sm) {
                 Spacer(minLength: 0)
-                if let retry = state.onRetryInsert {
+                if state.retryAvailable, let retry = state.onRetryInsert {
                     action("Retry", "arrow.clockwise", hint: "Tries to insert the transcript again.") { retry() }
                 }
-                action("Dismiss", "xmark", hint: "Discards the transcript.") { state.onDiscardRecovery?() }
-                action("Copy", "doc.on.doc", prominent: true, tint: .accentColor, hint: "Copies the transcript to paste it.") {
+                action("Dismiss", "xmark", hint: "Closes this message without copying the transcript.") { state.onDiscardRecovery?() }
+                action("Copy", "doc.on.doc", prominent: true, tint: KuroDesign.primaryTint, foreground: KuroDesign.primaryForeground, hint: "Copies the transcript to paste it.") {
                     state.onCopyRecovery?()
                 }
             }
@@ -288,11 +309,15 @@ private struct DictationHUDView: View {
     }
 
     private func action(_ title: String, _ systemImage: String, prominent: Bool = false,
-                        tint: Color = KuroDesign.recordingTint, badge: String? = nil,
+                        tint: Color = KuroDesign.primaryTint, foreground: Color? = nil, badge: String? = nil,
                         hint: String, perform: @escaping DictationHUDController.Action) -> some View {
         Button(action: perform) {
             HStack(spacing: KuroDesign.xs) {
-                Label(title, systemImage: systemImage)
+                if let foreground {
+                    Label(title, systemImage: systemImage).foregroundStyle(foreground)
+                } else {
+                    Label(title, systemImage: systemImage)
+                }
                 if let badge { Text(badge).font(.caption2.weight(.medium)).foregroundStyle(KuroDesign.secondaryText) }
             }
         }
@@ -303,10 +328,6 @@ private struct DictationHUDView: View {
     private func secondaryLines(_ text: String, label: String) -> some View {
         Text(text).font(.callout).foregroundStyle(KuroDesign.secondaryText).lineLimit(2)
             .accessibilityLabel(label).accessibilityValue(text)
-    }
-
-    private func sanitizedLevel(_ level: Float) -> Float {
-        level.isFinite ? min(max(level, 0), 1) : 0
     }
 
     private func symbol(_ name: String, _ tint: Color) -> some View {

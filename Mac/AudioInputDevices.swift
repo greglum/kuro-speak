@@ -1,5 +1,4 @@
 import AVFoundation
-import AudioToolbox
 import CoreAudio
 import Foundation
 
@@ -50,5 +49,11 @@ enum AudioInputDevices {
             return nil
         }
         return deviceID
+    }
+
+    /// True when a saved input was requested but could not be bound, so capture uses the system default.
+    static func preferredInputUnavailable(uid: String?, deviceID: AudioDeviceID?, bindStatus: OSStatus?) -> Bool {
+        guard let uid, !uid.isEmpty else { return false }
+        return deviceID == nil || bindStatus != noErr
     }
 }

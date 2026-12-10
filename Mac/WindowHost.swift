@@ -31,8 +31,8 @@ import SwiftUI
                 host.rootView = rootView
             } else {
                 window.contentViewController = NSHostingController(rootView: rootView)
-            }
-            window.setContentSize(size)
+                window.setContentSize(size)
+            }  // An open window keeps the size the user gave it.
         } else {
             var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
             if resizable { style.insert(.resizable) }

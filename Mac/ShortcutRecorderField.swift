@@ -2,23 +2,51 @@ import AppKit
 import Carbon
 import SwiftUI
 
+/// Speaks a status change to VoiceOver, never while the microphone is capturing.
+@MainActor
+func announceForVoiceOver(_ message: String, priority: NSAccessibilityPriorityLevel = .high) {
+    guard !MacAudioCapture.isAnyCaptureActive, NSWorkspace.shared.isVoiceOverEnabled, let app = NSApp else { return }
+    NSAccessibility.post(element: app, notification: .announcementRequested,
+                         userInfo: [.announcement: message, .priority: priority.rawValue])
+}
+
 @MainActor @Observable
 private final class ShortcutRecorderModel {
-    var isRecording = false
-    var errorMessage: String?
+    static let prompt = "Press a shortcut or Esc to cancel."
+    private(set) var isRecording = false
+    private(set) var errorMessage: String?
     @ObservationIgnored private var monitor: Any?
+    @ObservationIgnored private weak var window: NSWindow?
+    @ObservationIgnored private var onCaptureChange: (@MainActor (Bool) throws -> Void)?
 
-    func start(onEvent: @escaping @MainActor (NSEvent) -> Void) {
-        stop()
-        errorMessage = nil
-        isRecording = true
+    func start(
+        onCaptureChange: @escaping @MainActor (Bool) throws -> Void,
+        onChange: @escaping @MainActor (DictationShortcut) -> String?
+    ) {
+        guard let window = NSApp.keyWindow else { return }
+        do {
+            try onCaptureChange(true)
+        } catch {
+            showError(error.localizedDescription)
+            return
+        }
+        self.window = window
+        self.onCaptureChange = onCaptureChange
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             MainActor.assumeIsolated {
-                guard self != nil else { return false }
-                onEvent(event)
+                guard let self, event.window === self.window else { return false }
+                self.handleKeyDown(event, onChange: onChange)
                 return true
             } ? nil : event
         }
+        guard monitor != nil else {
+            showError("Could not start shortcut capture.")
+            stop()
+            return
+        }
+        errorMessage = nil
+        isRecording = true
+        announceForVoiceOver(Self.prompt)
     }
 
     func stop() {
@@ -27,6 +55,51 @@ private final class ShortcutRecorderModel {
             NSEvent.removeMonitor(monitor)
             self.monitor = nil
         }
+        window = nil
+        if let onCaptureChange {
+            self.onCaptureChange = nil
+            do { try onCaptureChange(false) } catch { showError(error.localizedDescription) }
+        }
+    }
+
+    func cancel() {
+        stop()
+        if errorMessage == nil { announceForVoiceOver("Shortcut capture canceled") }
+    }
+
+    func stopIfCapturing(in notification: Notification) {
+        if let window, notification.object as? NSWindow === window { stop() }
+    }
+
+    func showError(_ message: String?) {
+        errorMessage = message
+        if let message { announceForVoiceOver(message) }
+    }
+
+    func apply(_ shortcut: DictationShortcut, onChange: @MainActor (DictationShortcut) -> String?) {
+        let error = onChange(shortcut)
+        showError(error)
+        if error == nil { announceForVoiceOver("Shortcut set to \(shortcut.displayString)") }
+    }
+
+    private func handleKeyDown(_ event: NSEvent, onChange: @MainActor (DictationShortcut) -> String?) {
+        let modifiers = DictationShortcut.carbonModifiers(from: event.modifierFlags)
+        if modifiers == 0 {
+            switch Int(event.keyCode) {
+            case kVK_Escape, kVK_Space, kVK_Return, kVK_ANSI_KeypadEnter:
+                cancel()
+                return
+            default: break
+            }
+        }
+        let candidate = DictationShortcut(keyCode: UInt32(event.keyCode), carbonModifiers: modifiers)
+        guard candidate.isValid else {
+            showError("\(candidate.displayString) is invalid. Include ⌘, ⌥, or ⌃, or use a function key.")
+            stop()
+            return
+        }
+        stop()
+        apply(candidate, onChange: onChange)
     }
 
     isolated deinit { stop() }
@@ -34,7 +107,8 @@ private final class ShortcutRecorderModel {
 
 @MainActor
 struct ShortcutRecorderField: View {
-    @Binding var shortcut: DictationShortcut
+    let shortcut: DictationShortcut
+    var onCaptureChange: @MainActor (Bool) throws -> Void
     var onChange: @MainActor (DictationShortcut) -> String?
 
     @State private var recorder = ShortcutRecorderModel()
@@ -42,7 +116,7 @@ struct ShortcutRecorderField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Text(recorder.isRecording ? "Press shortcut…" : shortcut.displayString)
+                Text(recorder.isRecording ? ShortcutRecorderModel.prompt : shortcut.displayString)
                     .font(.system(.body, design: .monospaced))
                     .foregroundStyle(recorder.isRecording ? .secondary : .primary)
                     .padding(.horizontal, 10)
@@ -54,73 +128,35 @@ struct ShortcutRecorderField: View {
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .stroke(recorder.isRecording ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: 1)
+                            .stroke(recorder.isRecording ? KuroDesign.focusRing : Color(nsColor: .separatorColor), lineWidth: 1)
                     )
                     .accessibilityLabel(recorder.isRecording ? "Recording shortcut" : "Current shortcut \(shortcut.displayString)")
 
                 Button(recorder.isRecording ? "Cancel" : "Record") {
                     if recorder.isRecording {
-                        recorder.stop()
+                        recorder.cancel()
                     } else {
-                        let binding = $shortcut
-                        let change = onChange
-                        let model = recorder
-                        recorder.start { [weak model] event in
-                            guard let model else { return }
-                            Self.handleKeyDown(event, model: model, binding: binding, onChange: change)
-                        }
+                        recorder.start(onCaptureChange: onCaptureChange, onChange: onChange)
                     }
                 }
+                .accessibilityLabel(recorder.isRecording ? "Cancel shortcut capture" : "Record new shortcut")
 
                 Button("Reset") {
                     recorder.stop()
-                    Self.apply(.defaultShortcut, model: recorder, binding: $shortcut, onChange: onChange)
+                    recorder.apply(.defaultShortcut, onChange: onChange)
                 }
+                .accessibilityLabel("Reset shortcut to default")
                 .disabled(shortcut == .defaultShortcut && !recorder.isRecording && recorder.errorMessage == nil)
             }
 
             if let errorMessage = recorder.errorMessage {
                 Text(errorMessage)
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(KuroDesign.errorTint)
             }
         }
         .onDisappear { recorder.stop() }
-    }
-
-    private static func handleKeyDown(
-        _ event: NSEvent,
-        model: ShortcutRecorderModel,
-        binding: Binding<DictationShortcut>,
-        onChange: @MainActor (DictationShortcut) -> String?
-    ) {
-        let keyCode = UInt32(event.keyCode)
-        let modifiers = DictationShortcut.carbonModifiers(from: event.modifierFlags)
-        if keyCode == UInt32(kVK_Escape), modifiers == 0 {
-            model.stop()
-            return
-        }
-        let candidate = DictationShortcut(keyCode: keyCode, carbonModifiers: modifiers)
-        guard candidate.isValid else {
-            model.errorMessage = "\(candidate.displayString) is invalid. Include ⌘, ⌥, or ⌃, or use a function key."
-            model.stop()
-            return
-        }
-        model.stop()
-        apply(candidate, model: model, binding: binding, onChange: onChange)
-    }
-
-    private static func apply(
-        _ candidate: DictationShortcut,
-        model: ShortcutRecorderModel,
-        binding: Binding<DictationShortcut>,
-        onChange: @MainActor (DictationShortcut) -> String?
-    ) {
-        if let error = onChange(candidate) {
-            model.errorMessage = error
-        } else {
-            model.errorMessage = nil
-            binding.wrappedValue = candidate
-        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { recorder.stopIfCapturing(in: $0) }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { recorder.stopIfCapturing(in: $0) }
     }
 }

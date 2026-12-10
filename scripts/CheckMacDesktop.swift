@@ -1,22 +1,15 @@
 import AppKit
+import AVFoundation
 import Carbon
+import CoreAudio
 import Foundation
+import Shelfwake
+import Speech
 import SwiftUI
-import Synchronization
 
-private struct FixtureFailure: LocalizedError {
+struct FixtureFailure: LocalizedError {
     let message: String
     var errorDescription: String? { message }
-}
-
-private final class PasteboardReadProbe: NSObject, NSPasteboardItemDataProvider {
-    private let readCount = Mutex(0)
-    var reads: Int { readCount.withLock { $0 } }
-
-    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
-        readCount.withLock { $0 += 1 }
-        item.setData(Data("fixture".utf8), forType: type)
-    }
 }
 
 @MainActor
@@ -24,6 +17,9 @@ private final class PasteboardReadProbe: NSObject, NSPasteboardItemDataProvider 
     static func main() async throws {
         _ = NSApplication.shared
         try checkSettings()
+        try checkDesignTokens()
+        try checkInputFallback()
+        try await checkMultichannelDownmix()
         try checkHistory()
         try checkShortcuts()
         try checkRewrite()
@@ -31,10 +27,11 @@ private final class PasteboardReadProbe: NSObject, NSPasteboardItemDataProvider 
         try await checkHUD()
         try checkWindowHost()
         try checkPermissionMonitor()
+        try await checkDictationRecoveryAndShortcuts()
         print("Mac desktop offline fixtures passed")
     }
 
-    private static func require(_ condition: Bool, _ message: String) throws {
+    static func require(_ condition: Bool, _ message: String) throws {
         guard condition else { throw FixtureFailure(message: message) }
     }
 
@@ -50,13 +47,77 @@ private final class PasteboardReadProbe: NSObject, NSPasteboardItemDataProvider 
 
         let settings = MacSettings(defaults: defaults)
         try require(settings.dictionaryRules.isEmpty, "Corrupt dictionary should fall back to no rules")
+        try require(settings.rulesLoadFailed, "Corrupt dictionary load should flag rulesLoadFailed")
+        try require(defaults.data(forKey: "kuroSpeak.dictionaryRules") == Data("{".utf8), "Corrupt dictionary load must leave stored data untouched")
         try require(settings.triggerModeRawValue == "toggle", "Invalid stored trigger mode should fall back to toggle")
         try require(settings.clipboardRestoreDelayMs == 200, "Stored delay should clamp to 200 ms")
         try require(!settings.saveHistoryToDisk && !settings.experimentalAICleanupEnabled, "Privacy opt-ins must default off")
 
+        let duplicateID = UUID()
+        let duplicateData = try JSONEncoder().encode([
+            TranscriptPolish.Rule(id: duplicateID, trigger: "first", replacement: "one"),
+            TranscriptPolish.Rule(id: duplicateID, trigger: "second", replacement: "two"),
+        ])
+        defaults.set(duplicateData, forKey: "kuroSpeak.dictionaryRules")
+        let duplicateLoad = MacSettings(defaults: defaults)
+        try require(duplicateLoad.dictionaryRules.isEmpty, "Duplicate-ID dictionary rules JSON must fall back to empty")
+        try require(duplicateLoad.rulesLoadFailed, "Duplicate-ID dictionary load should flag rulesLoadFailed")
+        try require(defaults.data(forKey: "kuroSpeak.dictionaryRules") == duplicateData, "Duplicate-ID load must leave stored dictionary data unchanged")
+
+        let oversizedData = try JSONEncoder().encode([
+            TranscriptPolish.Rule(trigger: "huge", replacement: String(repeating: "x", count: 256 * 1024 + 1)),
+        ])
+        try require(oversizedData.count > 256 * 1024, "Oversized dictionary rules fixture must exceed 256 KiB")
+        defaults.set(oversizedData, forKey: "kuroSpeak.dictionaryRules")
+        let oversizedLoad = MacSettings(defaults: defaults)
+        try require(oversizedLoad.dictionaryRules.isEmpty, "Oversized dictionary rules JSON must fall back to empty")
+        try require(oversizedLoad.rulesLoadFailed, "Oversized dictionary load should flag rulesLoadFailed")
+        try require(defaults.data(forKey: "kuroSpeak.dictionaryRules") == oversizedData, "Oversized load must leave stored dictionary data unchanged")
+
+        oversizedLoad.dictionaryRules = [
+            TranscriptPolish.Rule(id: duplicateID, trigger: "dup1", replacement: "one"),
+            TranscriptPolish.Rule(id: duplicateID, trigger: "dup2", replacement: "two"),
+        ]
+        try require(oversizedLoad.dictionaryRules.isEmpty, "Duplicate-ID rule assignment must revert to prior empty rules")
+        try require(oversizedLoad.rulesLoadFailed, "Rejected duplicate-ID rule assignment must preserve rulesLoadFailed")
+        try require(defaults.data(forKey: "kuroSpeak.dictionaryRules") == oversizedData, "Rejected duplicate-ID assignment must leave stored data untouched")
+
+        oversizedLoad.dictionaryRules = [
+            TranscriptPolish.Rule(trigger: "too-big", replacement: String(repeating: "y", count: 256 * 1024 + 1)),
+        ]
+        try require(oversizedLoad.dictionaryRules.isEmpty, "Oversized rule assignment must revert to prior empty rules")
+        try require(oversizedLoad.rulesLoadFailed, "Rejected oversized rule assignment must preserve rulesLoadFailed")
+        try require(defaults.data(forKey: "kuroSpeak.dictionaryRules") == oversizedData, "Rejected oversized assignment must leave stored data untouched")
+
+        let legacyID = UUID()
+        let legacyJSON = #"[{"id":"\#(legacyID.uuidString)","trigger":"legacy","replacement":"Legacy Value","caseSensitive":true,"isSnippet":false,"enabled":true}]"#
+        defaults.set(Data(legacyJSON.utf8), forKey: "kuroSpeak.dictionaryRules")
+        let legacy = MacSettings(defaults: defaults)
+        try require(!legacy.rulesLoadFailed, "Valid 6-key legacy JSON must not flag rulesLoadFailed")
+        try require(
+            legacy.dictionaryRules == [
+                TranscriptPolish.Rule(id: legacyID, trigger: "legacy", replacement: "Legacy Value", caseSensitive: true, isSnippet: false, enabled: true),
+            ],
+            "6-key legacy JSON must decode with exact fields"
+        )
+
         settings.triggerModeRawValue = "hold"
+        try require(settings.triggerMode == .hold, "triggerMode should reflect hold")
         settings.triggerModeRawValue = "invalid"
-        try require(settings.triggerModeRawValue == "toggle", "Invalid trigger assignment should fall back to toggle")
+        try require(settings.triggerModeRawValue == "toggle" && settings.triggerMode == .toggle, "Invalid trigger assignment should fall back to toggle")
+        let rule = TranscriptPolish.Rule(
+            trigger: "ks", replacement: "Kuro Speak", caseSensitive: true, isSnippet: true, enabled: false
+        )
+        settings.dictionaryRules = [rule]
+        try require(!settings.rulesLoadFailed, "Saving valid dictionary rules must clear rulesLoadFailed")
+        let savedData = defaults.data(forKey: "kuroSpeak.dictionaryRules")
+        let reloaded = MacSettings(defaults: defaults)
+        try require(reloaded.dictionaryRules == [rule] && !reloaded.rulesLoadFailed, "Stored dictionary rules must round-trip cleanly")
+        settings.dictionaryRules = [
+            TranscriptPolish.Rule(trigger: "huge-write", replacement: String(repeating: "z", count: 256 * 1024 + 1)),
+        ]
+        try require(settings.dictionaryRules == [rule] && !settings.rulesLoadFailed, "Oversized rule assignment must revert to last valid rules")
+        try require(defaults.data(forKey: "kuroSpeak.dictionaryRules") == savedData, "Oversized rule assignment must leave valid stored JSON untouched")
         for (delay, expected) in [(10, 200), (99_999, 2000)] {
             settings.clipboardRestoreDelayMs = delay
             try require(settings.clipboardRestoreDelayMs == expected, "Assigned delay should clamp to \(expected) ms")
@@ -87,6 +148,34 @@ private final class PasteboardReadProbe: NSObject, NSPasteboardItemDataProvider 
             let values = try url.resourceValues(forKeys: [.isExcludedFromBackupKey])
             try require(values.isExcludedFromBackup == true, "Exclude \(url.lastPathComponent) from backup")
         }
+        let leftoverTemps = try manager.contentsOfDirectory(atPath: directory.path).filter { $0.hasPrefix(".history-") }
+        try require(leftoverTemps.isEmpty, "History persist must not leave temporary files behind")
+
+        if let lastID = history.entries.first?.id {
+            history.remove(id: lastID)
+            try require(manager.fileExists(atPath: file.path), "Removing one entry must keep remaining entries on disk")
+        }
+        if let finalID = history.entries.first?.id {
+            history.remove(id: finalID)
+            try require(!manager.fileExists(atPath: file.path), "Removing the final entry must delete history.json")
+        }
+
+        let clearedEntry = DictationHistoryEntry(
+            id: UUID(), timestamp: .now, text: "To clear", localeIdentifier: "en_US", destinationApp: nil, outcomeLabel: "Delivered"
+        )
+        history.record(clearedEntry)
+        try require(manager.fileExists(atPath: file.path), "Recording while persistence is on must write history.json")
+        history.clear()
+        try require(!manager.fileExists(atPath: file.path), "clear() must delete history.json")
+
+        let corruptRecovery = DictationHistory(maxEntries: 2, storageDirectory: directory)
+        let inMemoryEntry = DictationHistoryEntry(
+            id: UUID(), timestamp: .now, text: "Keep in memory", localeIdentifier: "en_US", destinationApp: nil, outcomeLabel: "Delivered"
+        )
+        corruptRecovery.record(inMemoryEntry)
+        try Data("{".utf8).write(to: file, options: .atomic)
+        corruptRecovery.setDiskPersistenceEnabled(true)
+        try require(corruptRecovery.entries == [inMemoryEntry], "Corrupt history.json must not drop in-memory entries")
 
         let freshHistory = DictationHistory(storageDirectory: directory)
         try require(!freshHistory.diskPersistenceEnabled, "Fresh history should start with persistence off")
@@ -106,119 +195,145 @@ private final class PasteboardReadProbe: NSObject, NSPasteboardItemDataProvider 
         try require(!DictationShortcut(keyCode: UInt32(kVK_Escape), carbonModifiers: 0).isValid, "Bare Escape must be invalid")
         try require(!DictationShortcut(keyCode: UInt32(kVK_Space), carbonModifiers: control | UInt32(alphaLock)).isValid, "Alpha lock must be invalid")
 
-        for (mode, milliseconds, expected) in [(DictationTriggerMode.hold, 249, false), (.hold, 250, true), (.toggle, 500, false)] {
-            try require(HoldReleasePolicy.shouldFinishOnRelease(mode: mode, heldFor: .milliseconds(milliseconds)) == expected,
-                        "Unexpected release decision for \(mode) at \(milliseconds) ms")
+        for (mode, releasedAt, expected) in [(DictationTriggerMode.hold, 30.249, false), (.hold, 30.25, true), (.toggle, 30.5, false)] {
+            try require(HoldReleasePolicy.shouldFinishOnRelease(mode: mode, pressedAt: 30, releasedAt: releasedAt) == expected,
+                        "Unexpected release decision for \(mode) at event time \(releasedAt)")
         }
     }
 
-    private static func checkRewrite() throws {
-        let original = "do not change src/main.swift"
-        try require(RewriteGuard.accept(original: original, rewritten: "Do not change src/main.swift."), "Accept punctuation and casing cleanup")
-        try require(!RewriteGuard.accept(original: original, rewritten: "Do change src/main.swift."), "Reject dropped negation")
-        try require(!RewriteGuard.accept(original: original, rewritten: "Do not change src/Main.swift."), "Preserve technical token casing")
-    }
-
-    private static func checkClipboard() async throws {
-        let pasteboard = NSPasteboard.withUniqueName()
-        defer { pasteboard.releaseGlobally() }
-
-        for identifier in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType", "org.nspasteboard.AutoGeneratedType"] {
-            guard case .skippedProtected = try captureLazyItem(identifier, on: pasteboard) else {
-                throw FixtureFailure(message: "Protected type was not skipped: \(identifier)")
-            }
-        }
-        for identifier in ["public.tiff", "public.png", "com.apple.pasteboard.promised-file-url"] {
-            guard case .skippedUnsupportedOrOversized = try captureLazyItem(identifier, on: pasteboard) else {
-                throw FixtureFailure(message: "Unsupported type was not skipped: \(identifier)")
-            }
-        }
-
-        let maxTotalBytes = 8
-        let sizeFixtureItems = try ["12345678", "9", "123456789"].map { text in
-            let item = NSPasteboardItem()
-            try require(item.setData(Data(text.utf8), forType: .string), "Could not prepare clipboard size fixture")
-            return item
-        }
-        pasteboard.prepareForNewContents(with: .currentHostOnly)
-        try require(pasteboard.writeObjects(sizeFixtureItems), "Could not write clipboard size fixture")
-        guard let sizeItems = pasteboard.pasteboardItems, sizeItems.count == 3 else {
-            throw FixtureFailure(message: "Could not read the three clipboard size fixture items")
-        }
-        guard case .captured = ClipboardSnapshot.capture(items: [sizeItems[0]], maxTotalBytes: maxTotalBytes) else {
-            throw FixtureFailure(message: "Clipboard capture should accept a payload at the byte limit")
-        }
-        guard case .skippedUnsupportedOrOversized = ClipboardSnapshot.capture(items: [sizeItems[2]], maxTotalBytes: maxTotalBytes) else {
-            throw FixtureFailure(message: "Clipboard capture should skip a single item over the byte limit")
-        }
-        guard case .skippedUnsupportedOrOversized = ClipboardSnapshot.capture(items: Array(sizeItems.prefix(2)), maxTotalBytes: maxTotalBytes) else {
-            throw FixtureFailure(message: "Clipboard capture should skip items that together exceed the byte limit")
-        }
-
-        let payloads: [(NSPasteboard.PasteboardType, String)] = [
-            (.string, "Original fixture"), (.rtf, #"{\rtf1 Fixture}"#),
-            (.html, "<p>Fixture</p>"), (.URL, "https://example.invalid/fixture"),
-        ]
-        let item = NSPasteboardItem()
-        for (type, value) in payloads {
-            try require(item.setData(Data(value.utf8), forType: type), "Could not prepare \(type.rawValue)")
-        }
-        pasteboard.prepareForNewContents(with: .currentHostOnly)
-        try require(pasteboard.writeObjects([item]), "Could not write rich clipboard fixture")
-        guard case let .captured(snapshot) = ClipboardRestore.captureIfSafe(from: pasteboard) else {
-            throw FixtureFailure(message: "Supported clipboard data was not captured")
-        }
-
-        let originalCount = pasteboard.changeCount
-        try require(ClipboardRestore.copyExplicit("New clipboard content", to: pasteboard), "Could not replace fixture clipboard")
-        try require(!ClipboardRestore.restore(snapshot, to: pasteboard, expectedChangeCount: originalCount), "Restore must skip if the clipboard changed")
-        try require(pasteboard.string(forType: .string) == "New clipboard content", "Skipped restore must preserve current clipboard data")
-        try require(ClipboardRestore.restore(snapshot, to: pasteboard, expectedChangeCount: pasteboard.changeCount), "Could not restore rich clipboard fixture")
-        try checkPayloads(payloads, on: pasteboard)
-
-        let options = InsertionTarget.DeliveryOptions(restoreClipboard: true, restoreDelayMs: 20)
-        var posted: [String] = []
-        for text in ["First dictation", "Second dictation"] {
-            let outcome = InsertionTarget.deliverViaPasteboard(
-                text, options: options, pasteboard: pasteboard, postPaste: {
-                    posted.append(pasteboard.string(forType: .string) ?? "")
-                }
-            )
-            try require(outcome == .pasteRequested, "Expected scripted paste request for \(text)")
-        }
-        try require(posted == ["First dictation", "Second dictation"], "Each paste should see its own dictation")
-        try await waitUntil("Overlapping pastes did not restore the original clipboard") {
-            pasteboard.string(forType: .string) == payloads[0].1
-        }
-        try checkPayloads(payloads, on: pasteboard)
-    }
-
-    private static func captureLazyItem(_ identifier: String, on pasteboard: NSPasteboard) throws -> ClipboardSnapshotResult {
-        let item = NSPasteboardItem()
-        let probe = PasteboardReadProbe()
-        try require(item.setDataProvider(probe, forTypes: [.string, .init(identifier)]), "Could not prepare lazy type \(identifier)")
-        pasteboard.prepareForNewContents(with: .currentHostOnly)
-        try require(pasteboard.writeObjects([item]), "Could not write lazy clipboard fixture")
-        let result = ClipboardRestore.captureIfSafe(from: pasteboard)
-        try require(probe.reads == 0, "Capture requested data before rejecting \(identifier)")
-        _ = pasteboard.data(forType: .string)
-        try require(probe.reads == 1, "Lazy data probe did not observe a direct read")
-        return result
-    }
-
-    private static func checkPayloads(_ payloads: [(NSPasteboard.PasteboardType, String)], on pasteboard: NSPasteboard) throws {
-        for (type, value) in payloads {
-            try require(pasteboard.data(forType: type) == Data(value.utf8), "Restore changed \(type.rawValue) bytes")
-        }
-    }
-
-    private static func waitUntil(_ message: String, condition: () -> Bool) async throws {
+    static func waitUntil(_ message: String, condition: () -> Bool) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now + .seconds(2)
         while !condition() {
             try require(clock.now < deadline, message)
             try await Task.sleep(for: .milliseconds(10))
         }
+    }
+
+    private static func checkDesignTokens() throws {
+        let palette = ShelfwakePalette.oceanic
+        let liveTokens: [(String, Color, KeyPath<ShelfwakeModeValues, ShelfwakeRGB>)] = [
+            ("primaryTint", KuroDesign.primaryTint, \.primary),
+            ("primaryForeground", KuroDesign.primaryForeground, \.primaryForeground),
+            ("successTint", KuroDesign.successTint, \.success),
+            ("warningTint", KuroDesign.warningTint, \.warning),
+            ("errorTint", KuroDesign.errorTint, \.danger),
+            ("errorForeground", KuroDesign.errorForeground, \.dangerForeground),
+        ]
+        func sample(_ color: Color, _ name: NSAppearance.Name) throws -> ShelfwakeRGB {
+            guard let appearance = NSAppearance(named: name) else {
+                throw FixtureFailure(message: "Missing appearance \(name.rawValue)")
+            }
+            let nsColor = NSColor(color)
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = nsColor.usingColorSpace(.sRGB)
+            }
+            guard let srgb = resolved else {
+                throw FixtureFailure(message: "Could not resolve color under \(name.rawValue)")
+            }
+            return (Double(srgb.redComponent), Double(srgb.greenComponent), Double(srgb.blueComponent))
+        }
+        func differs(_ a: ShelfwakeRGB, _ b: ShelfwakeRGB) -> Bool {
+            abs(a.red - b.red) > 0.01 || abs(a.green - b.green) > 0.01 || abs(a.blue - b.blue) > 0.01
+        }
+        func matches(_ a: ShelfwakeRGB, _ b: ShelfwakeRGB) -> Bool {
+            abs(a.red - b.red) <= 0.01 && abs(a.green - b.green) <= 0.01 && abs(a.blue - b.blue) <= 0.01
+        }
+        let systemHC = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        for (name, color, keyPath) in liveTokens {
+            let light = try sample(color, .aqua)
+            let dark = try sample(color, .darkAqua)
+            try require(differs(light, dark), "\(name) should differ between light and dark")
+            let expectedLight = palette.values(dark: false, highContrast: systemHC)[keyPath: keyPath]
+            let expectedDark = palette.values(dark: true, highContrast: systemHC)[keyPath: keyPath]
+            try require(matches(light, expectedLight), "\(name) did not match oceanic light token")
+            try require(matches(dark, expectedDark), "\(name) did not match oceanic dark token")
+        }
+        let modeChecks: [(String, KeyPath<ShelfwakeModeValues, ShelfwakeRGB>)] = [
+            ("primary", \.primary), ("ring", \.ring), ("success", \.success),
+            ("warning", \.warning), ("danger", \.danger),
+        ]
+        for (name, keyPath) in modeChecks {
+            let light = palette.values(dark: false, highContrast: false)[keyPath: keyPath]
+            let dark = palette.values(dark: true, highContrast: false)[keyPath: keyPath]
+            let lightHC = palette.values(dark: false, highContrast: true)[keyPath: keyPath]
+            let darkHC = palette.values(dark: true, highContrast: true)[keyPath: keyPath]
+            try require(differs(light, dark), "Shelfwake \(name) should differ between light and dark")
+            try require(differs(light, lightHC), "Shelfwake \(name) should differ in light high contrast")
+            try require(differs(dark, darkHC), "Shelfwake \(name) should differ in dark high contrast")
+        }
+    }
+
+    private static func checkInputFallback() throws {
+        let cases: [(String?, AudioDeviceID?, OSStatus?, Bool)] = [
+            (nil, nil, nil, false), ("", nil, nil, false), ("mic", 42, noErr, false),
+            ("gone", nil, nil, true), ("mic", 42, nil, true), ("mic", 42, -50, true),
+        ]
+        for (uid, device, status, expected) in cases {
+            let actual = AudioInputDevices.preferredInputUnavailable(uid: uid, deviceID: device, bindStatus: status)
+            try require(actual == expected, "Fallback notice for uid \(uid ?? "nil") status \(status.map(String.init) ?? "nil") should be \(expected)")
+        }
+    }
+
+    private static func checkMultichannelDownmix() async throws {
+        guard let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: false),
+              let stereoFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: false),
+              let layout4 = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 4),
+              let interleavedInt16 = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 2, interleaved: true),
+              let stereoBuf = AVAudioPCMBuffer(pcmFormat: stereoFormat, frameCapacity: 4096),
+              let int16Buf = AVAudioPCMBuffer(pcmFormat: interleavedInt16, frameCapacity: 4096),
+              let safetyBuf = AVAudioPCMBuffer(pcmFormat: stereoFormat, frameCapacity: 4) else {
+            throw FixtureFailure(message: "Could not allocate downmix fixture buffers")
+        }
+        let discrete4 = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, interleaved: false, channelLayout: layout4)
+        guard let discreteBuf = AVAudioPCMBuffer(pcmFormat: discrete4, frameCapacity: 4096) else {
+            throw FixtureFailure(message: "Could not allocate 4-channel discrete buffer")
+        }
+        func runFeed(_ buffer: AVAudioPCMBuffer) async throws -> Float {
+            let (stream, cont) = AsyncStream<AnalyzerInput>.makeStream()
+            var feed = PCMFeed(format: target, continuation: cont)
+            try feed.append(buffer)
+            try feed.flush()
+            cont.finish()
+            var peak: Float = 0
+            for await input in stream {
+                let outBuffer = input.buffer
+                withExtendedLifetime(outBuffer) {
+                    guard let ch = outBuffer.int16ChannelData?[0] else { return }
+                    for i in 0..<Int(outBuffer.frameLength) { peak = max(peak, Float(abs(Int32(ch[i]))) / 32768.0) }
+                }
+            }
+            return peak
+        }
+        for (buf, chCount) in [(stereoBuf, 2), (discreteBuf, 4)] {
+            buf.frameLength = 4096
+            guard let ptrs = buf.floatChannelData else { throw FixtureFailure(message: "Missing float channels") }
+            for ch in 0..<chCount {
+                for f in 0..<4096 { ptrs[ch][f] = ch == 1 ? 0.8 * sin(Float(f) * 2 * .pi * 440 / 48_000) : 0 }
+            }
+        }
+        let stereoPeak = try await runFeed(stereoBuf)
+        try require(stereoPeak > 0.25 && stereoPeak <= 0.6, "Stereo ch2-only peak \(stereoPeak) out of expected range")
+        let discretePeak = try await runFeed(discreteBuf)
+        try require(discretePeak > 0.12 && discretePeak <= 0.35, "4ch discrete ch2-only peak \(discretePeak) out of expected range")
+        int16Buf.frameLength = 4096
+        guard let i16 = int16Buf.int16ChannelData?[0] else { throw FixtureFailure(message: "Missing Int16 samples") }
+        for f in 0..<4096 { i16[f * 2] = 0; i16[f * 2 + 1] = 16_384 }
+        let i16Peak = try await runFeed(int16Buf)
+        try require(i16Peak > 0.15, "Interleaved Int16 ch2-only peak \(i16Peak) too low")
+        safetyBuf.frameLength = 4
+        guard let sPtr = safetyBuf.floatChannelData else { throw FixtureFailure(message: "Missing safety float channels") }
+        sPtr[0][0] = 1.0; sPtr[1][0] = 1.0
+        sPtr[0][1] = .nan; sPtr[1][1] = 0.5
+        sPtr[0][2] = .greatestFiniteMagnitude; sPtr[1][2] = .greatestFiniteMagnitude
+        sPtr[0][3] = -2.0; sPtr[1][3] = -2.0
+        guard let mixed = PCMFeed.monoDownmix(safetyBuf), let out = mixed.floatChannelData?[0] else {
+            throw FixtureFailure(message: "Safety monoDownmix returned nil")
+        }
+        try require(abs(out[0] - 1.0) < 0.01 && out[1].isFinite && abs(out[1] - 0.25) < 0.01
+                        && out[2] == 1.0 && out[3] == -1.0,
+                    "Safety downmix unexpected output: [\(out[0]), \(out[1]), \(out[2]), \(out[3])]")
     }
 
     private static func checkHUD() async throws {
@@ -230,6 +345,12 @@ private final class PasteboardReadProbe: NSObject, NSPasteboardItemDataProvider 
             controller?.update(.recording(elapsedSeconds: 1, limitSeconds: 10, level: level,
                                           livePreview: "", showLivePreview: false, escapeCancelAvailable: false))
         }
+        let noticePhase = DictationHUDState.Phase.recording(
+            elapsedSeconds: 1, limitSeconds: 10, level: 0, livePreview: "", showLivePreview: false,
+            escapeCancelAvailable: false, inputNotice: MacDictationSession.fallbackInputNotice
+        )
+        try require(noticePhase.usesExpandedWidth, "Default-microphone notice should widen the HUD")
+        controller?.update(noticePhase)
 
         controller?.update(.delivered(message: "Delivered"))
         try require(controller?.isVisible == true, "Delivered HUD should be visible immediately")
@@ -266,15 +387,105 @@ private final class PasteboardReadProbe: NSObject, NSPasteboardItemDataProvider 
         try require(window.styleMask.contains(.resizable), "Reused window did not update its style")
         window.close()
         try require(window.delegate == nil && window.contentViewController == nil, "Closing must detach the delegate and content controller")
+
+        let onboardingTitle = "Onboarding fixture window \(UUID())"
+        let onboardingSuite = "CheckMacDesktop.onboarding.\(UUID())"
+        guard let onboardingDefaults = UserDefaults(suiteName: onboardingSuite) else {
+            throw FixtureFailure(message: "Could not create an onboarding fixture defaults suite")
+        }
+        defer { onboardingDefaults.removePersistentDomain(forName: onboardingSuite) }
+        host.present(id: "onboarding-fixture", title: onboardingTitle, size: OnboardingView.windowSize) {
+            OnboardingView(settings: MacSettings(defaults: onboardingDefaults), permissions: PermissionMonitor()) {}
+        }
+        guard let onboardingWindow = NSApplication.shared.windows.first(where: { $0.title == onboardingTitle }) else {
+            throw FixtureFailure(message: "Window host did not create an onboarding fixture window")
+        }
+        try require(
+            onboardingWindow.contentLayoutRect.size == OnboardingView.windowSize,
+            "Onboarding window content size \(onboardingWindow.contentLayoutRect.size) clips OnboardingView \(OnboardingView.windowSize)"
+        )
     }
 
     private static func checkPermissionMonitor() throws {
         var monitor: PermissionMonitor? = PermissionMonitor()
         weak let weakMonitor = monitor
         monitor?.startMonitoring()
+        monitor?.startMonitoring()
+        try require(monitor?.isMonitoring == true, "Permission monitor did not start")
         monitor?.stopMonitoring()
+        try require(monitor?.isMonitoring == true, "Permission monitor stopped while a second window was still monitoring")
+        monitor?.stopMonitoring()
+        try require(monitor?.isMonitoring == false, "Permission monitor stayed active after final stop")
+        monitor?.stopMonitoring()
+        monitor?.startMonitoring()
+        monitor?.startMonitoring()
+        monitor?.stopAllMonitoring()
+        try require(monitor?.isMonitoring == false, "stopAllMonitoring must stop regardless of active window count")
         monitor?.startMonitoring()
         monitor = nil
         try require(weakMonitor == nil, "Permission monitor did not deallocate while monitoring")
+    }
+
+    private static func checkDictationRecoveryAndShortcuts() async throws {
+        let failedRecoveryCopy = MacDictation.resolveExplicitCopy(
+            copied: false, clearRecovery: true, pendingText: "Draft", currentStatus: "Focus changed"
+        )
+        try require(
+            !failedRecoveryCopy.clearPending
+                && failedRecoveryCopy.hudPhase == .recovery(status: "Could not copy the transcript.", preview: "Draft")
+                && failedRecoveryCopy.announcement == "Could not copy the transcript.",
+            "Failed recovery copy must keep recovery HUD visible"
+        )
+        let historyDuringRecovery = MacDictation.resolveExplicitCopy(
+            copied: true, clearRecovery: false, pendingText: "Draft", currentStatus: "Focus changed"
+        )
+        try require(
+            !historyDuringRecovery.clearPending && historyDuringRecovery.status == "Focus changed"
+                && historyDuringRecovery.hudPhase == .recovery(status: "Focus changed", preview: "Draft")
+                && historyDuringRecovery.announcement == "History transcript copied",
+            "History copy must not overwrite active recovery HUD"
+        )
+        try require(
+            MacDictation.resolveExplicitCopy(
+                copied: true, clearRecovery: false, pendingText: "Draft", currentStatus: "Destination changed. \(MacDictation.onClipboardNote)"
+            ).status == "Destination changed. Transcript ready to copy.",
+            "History copy must stop the recovery status claiming the clipboard"
+        )
+        let clearedRecovery = MacDictation.resolveExplicitCopy(
+            copied: true, clearRecovery: true, pendingText: "Draft", currentStatus: "Focus changed"
+        )
+        try require(
+            clearedRecovery.clearPending && clearedRecovery.hudPhase == .delivered(message: "Copied"),
+            "Successful recovery copy must clear pending transcript and show Copied HUD"
+        )
+        let historyIdle = MacDictation.resolveExplicitCopy(
+            copied: true, clearRecovery: false, pendingText: nil, currentStatus: "Ready"
+        )
+        try require(
+            !historyIdle.clearPending && historyIdle.hudPhase == .delivered(message: "Copied"),
+            "Idle history copy must show Copied HUD"
+        )
+        var invalidThrew = false
+        do {
+            _ = try DictationHotKey(shortcut: DictationShortcut(keyCode: UInt32(kVK_Escape), carbonModifiers: 0), onPress: { _ in })
+        } catch {
+            invalidThrew = true
+        }
+        try require(invalidThrew, "DictationHotKey must reject invalid shortcut")
+        let session = MacDictationSession()
+        session.tearDown()
+        try require(!session.isCaptureActive, "MacDictationSession.tearDown() must leave capture inactive")
+        let suite = "CheckMacDesktop.\(UUID())"
+        guard let defaults = UserDefaults(suiteName: suite) else { throw FixtureFailure(message: "Could not create a fixture defaults suite") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let partial = PartialTranscriptError.wrapping(DictationError.modelUnavailable, finalized: "Hello there ")
+        try require(PartialTranscriptError.wrapping(DictationError.modelUnavailable, finalized: " ") is DictationError, "Empty finalized text must keep the original error")
+        let failed = try await session.transcribeAndDeliver(
+            finish: { throw partial }, target: nil, settings: MacSettings(defaults: defaults), missingMessage: "Transcript ready to copy", reason: .stopped
+        )
+        try require(failed.message == "Speech recognition failed. Transcript ready to copy." && failed.pending && failed.beep && failed.text.hasPrefix("Hello there"),
+                    "Recognizer failure must send finalized text to copy recovery")
+        let unconfirmed = MacDictationSession.DeliveryResult(outcome: .unconfirmed, text: "Hi", message: "", pending: true, requiresManualPaste: false, beep: true, label: "", appName: nil)
+        try require(!unconfirmed.allowsRetry && failed.allowsRetry, "Retry must be unavailable only after an unconfirmed insertion or terminal multiline paste")
     }
 }

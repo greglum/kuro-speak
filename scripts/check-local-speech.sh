@@ -12,6 +12,7 @@ fi
 project_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 
 python3 -B "$project_dir/scripts/check-config-and-privacy.py" "$project_dir"
+python3 -B "$project_dir/scripts/check_privacy_gate_tests.py"
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/prompt-dictation.XXXXXX")
 child_pid=""
@@ -23,7 +24,9 @@ cleanup() {
     fi
     rm -rf -- "$scratch"
 }
-trap cleanup EXIT
+# Under bash 3.2 an unbound-variable error exits with the trap's status, so the trap must fail unless the run finished.
+completed=0
+trap 'cleanup; [ "$completed" -eq 1 ] || exit 1' EXIT
 trap 'cleanup; trap - EXIT INT; kill -INT "$$"' INT
 trap 'cleanup; trap - EXIT TERM; kill -TERM "$$"' TERM
 trap 'cleanup; trap - EXIT HUP; kill -HUP "$$"' HUP
@@ -59,7 +62,10 @@ check_tap_isolation() {
     ' "$1"
 }
 
-xcrun swiftc -swift-version 6 -emit-sil "$project_dir/Shared/LocalDictation.swift" > "$scratch/local.sil"
+xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
+    -target arm64-apple-macosx26.0 -swift-version 6 -parse-as-library -wmo -module-name LocalAudioCheck -emit-sil \
+    "$project_dir/Shared/DictationError.swift" \
+    "$project_dir/Shared/LocalDictation.swift" > "$scratch/local.sil"
 check_tap_isolation "$scratch/local.sil" "// closure #1 in DictationMicrophone.makeTapBlock()" 1
 echo "Audio tap isolation check passed"
 
@@ -67,13 +73,63 @@ xcrun swiftc -swift-version 6 -parse-as-library -wmo -module-name MacAudioCheck 
     -target arm64-apple-macosx26.0 -emit-sil \
     "$project_dir/Mac/AudioInputDevices.swift" \
     "$project_dir/Mac/MacAudioCapture.swift" \
-    "$project_dir/Shared/LocalDictation.swift" > "$scratch/mac-audio.sil"
+    "$project_dir/Shared/DictationError.swift" > "$scratch/mac-audio.sil"
 check_tap_isolation "$scratch/mac-audio.sil" "// closure #1 in MacAudioCapture.makeTapBlock(for:)" 1
 echo "Mac audio tap isolation check passed"
 
+locate_shelfwake() {
+    for candidate in \
+        "${SHELFWAKE_PATH:-}" \
+        "$project_dir/DerivedData/SourcePackages/checkouts/shelfwake" \
+        "$project_dir/../shelfwake"
+    do
+        if [ -n "$candidate" ] && [ -f "$candidate/Package.swift" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+shelfwake_dir=$(locate_shelfwake || true)
+if [ -z "$shelfwake_dir" ]; then
+    echo "Shelfwake Swift package checkout not found; run scripts/verify.sh --offline or set SHELFWAKE_PATH" >&2
+    exit 1
+fi
+
+swift build --package-path "$shelfwake_dir" \
+    --scratch-path "$scratch/shelfwake-build" \
+    --product Shelfwake >/dev/null
+shelfwake_bin=$(swift build --show-bin-path --package-path "$shelfwake_dir" \
+    --scratch-path "$scratch/shelfwake-build")
+
+if [ -d "$shelfwake_bin/Modules" ] && [ -e "$shelfwake_bin/Modules/Shelfwake.swiftmodule" ]; then
+    shelfwake_mod_dir="$shelfwake_bin/Modules"
+else
+    shelfwake_mod_dir="$shelfwake_bin"
+fi
+
+if [ -f "$shelfwake_bin/libShelfwake.a" ]; then
+    shelfwake_link="$shelfwake_bin/libShelfwake.a"
+elif [ -f "$shelfwake_bin/Shelfwake.o" ]; then
+    shelfwake_link="$shelfwake_bin/Shelfwake.o"
+else
+    echo "Shelfwake compiled binary not found in $shelfwake_bin" >&2
+    exit 1
+fi
+
+if [ ! -d "$shelfwake_bin/Shelfwake_Shelfwake.bundle" ]; then
+    echo "Shelfwake resource bundle not found in $shelfwake_bin" >&2
+    exit 1
+fi
+cp -R "$shelfwake_bin/Shelfwake_Shelfwake.bundle" "$scratch/"
+
 xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
     -target arm64-apple-macosx26.0 -swift-version 6 -parse-as-library -warnings-as-errors \
+    -I "$shelfwake_mod_dir" \
     "$project_dir/scripts/CheckMacDesktop.swift" \
+    "$project_dir/scripts/CheckMacClipboard.swift" \
+    "$project_dir/scripts/CheckRewriteGuard.swift" \
     "$project_dir/Mac/MacSettings.swift" \
     "$project_dir/Mac/DictationHistory.swift" \
     "$project_dir/Mac/TranscriptRewriter.swift" \
@@ -86,14 +142,26 @@ xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
     "$project_dir/Mac/WindowHost.swift" \
     "$project_dir/Mac/AudioInputDevices.swift" \
     "$project_dir/Mac/SpeechAssets.swift" \
-    "$project_dir/Shared/LocalDictation.swift" \
+    "$project_dir/Mac/MacAudioCapture.swift" \
+    "$project_dir/Mac/StreamingSpeech.swift" \
+    "$project_dir/Mac/MacDictationSession.swift" \
+    "$project_dir/Mac/MacDictation.swift" \
+    "$project_dir/Mac/ExplicitCopyDecision.swift" \
+    "$project_dir/Mac/ShortcutRecorderField.swift" \
+    "$project_dir/Mac/SettingsView.swift" \
+    "$project_dir/Mac/RecentHistorySettings.swift" \
+    "$project_dir/Mac/DictionaryRulesSettings.swift" \
+    "$project_dir/Mac/OnboardingView.swift" \
+    "$project_dir/Shared/DictationError.swift" \
+    "$project_dir/Shared/DictionaryRuleEditing.swift" \
     "$project_dir/Shared/TranscriptPolish.swift" \
+    "$shelfwake_link" \
     -o "$scratch/check-mac-desktop"
 
 run_fixture() {
     fixture_label=$1
     shift
-    /usr/bin/perl -e 'alarm 120; exec @ARGV' "$@" &
+    /usr/bin/perl -e 'alarm 120; exec @ARGV; exit 127' "$@" &
     child_pid=$!
     rc=0
     wait "$child_pid" || rc=$?
@@ -106,10 +174,13 @@ run_fixture() {
 
 run_fixture "Mac desktop" "$scratch/check-mac-desktop"
 
-xcrun swiftc -swift-version 6 \
+xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
+    -target arm64-apple-macosx26.0 -swift-version 6 -warnings-as-errors \
+    "$project_dir/Shared/DictationError.swift" \
     "$project_dir/Shared/LocalDictation.swift" \
     "$project_dir/Shared/TranscriptPolish.swift" \
     "$project_dir/Shared/KeyboardSession.swift" \
+    "$project_dir/iOS/CompanionTextPreferences.swift" \
     "$project_dir/scripts/CheckLocalSpeech.swift" \
     "$project_dir/scripts/CheckTranscriptPolish.swift" \
     -o "$scratch/transcribe"
@@ -120,3 +191,4 @@ else
     set -- "$scratch/fixture.aiff" "$scratch"
 fi
 run_fixture "Local speech" "$scratch/transcribe" "$@"
+completed=1
