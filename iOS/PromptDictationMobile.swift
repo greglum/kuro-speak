@@ -191,5 +191,10 @@ private struct MobileDictationView: View {
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification).receive(on: DispatchQueue.main)) { _ in
             dictation.mediaServicesReset()
         }
+        // Quitting must not leave recorded audio or handoff files until the next launch. No hop: the process is about to exit.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in
+            dictation.end()
+            dictation.cancelTranscription()
+        }
     }
 }
