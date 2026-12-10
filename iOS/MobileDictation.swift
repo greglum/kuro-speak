@@ -103,7 +103,9 @@ final class MobileDictation {
 
     /// Ends a session the user did not choose to end, transcribing anything already recorded.
     func interrupt(message: String) {
-        if phase == .recording, let session, let url = try? microphone.finish() {
+        var canceled = false  // A cancel the keyboard already sent must still discard the audio.
+        if let command = transport?.command(), command.ticket == ticket, case .cancelRecording = command.action { canceled = true }
+        if phase == .recording, !canceled, let session, let url = try? microphone.finish() {
             transcribe(url, for: session, interrupted: true)
         }
         end(message: message, preserveTranscript: true)
