@@ -29,7 +29,7 @@ extension DictationKeyboard {
                 requested = nil
                 if let text = transport.takeDelivery(for: delivery.claim) {
                     completedInsertion = (delivery.claim, ContinuousClock.now.advanced(by: .seconds(2)))
-                    textDocumentProxy.insertText(needsLeadingSpace(before: text) ? " " + text : text)
+                    textDocumentProxy.insertText((needsLeadingSpace(before: text) ? " " : "") + text + (needsTrailingSpace(after: text) ? " " : ""))
                     // A lost completion still expires on the host.
                     try? transport.send(.init(ticket: status.ticket, action: .completeInsertion(delivery.claim)))
                     show("Transcript inserted", button: "Done", enabled: false)
@@ -162,5 +162,15 @@ extension DictationKeyboard {
         if ".,".contains(previous), first.isNumber, context.dropLast().last?.isNumber == true { return false }
         return (previous.isLetter || previous.isNumber || ".,;!?)]”".contains(previous))
             && (first.isLetter || first.isNumber || "\"“([".contains(first))
+    }
+
+    /// A transcript dictated just before a word ("Hello |world") would run into it, so it gets one space after.
+    /// The cursor must follow whitespace or start the text; the other exclusions match the leading space.
+    private func needsTrailingSpace(after text: String) -> Bool {
+        let proxy = textDocumentProxy
+        guard let next = proxy.documentContextAfterInput?.first, next.isLetter || next.isNumber, let last = text.last,
+              let context = proxy.documentContextBeforeInput, context.last?.isWhitespace ?? true,
+              proxy.selectedText?.isEmpty ?? true, proxy.keyboardType != .URL, proxy.keyboardType != .emailAddress else { return false }
+        return last.isLetter || last.isNumber || ".,;!?)]”".contains(last)
     }
 }
