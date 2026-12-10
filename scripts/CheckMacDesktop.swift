@@ -206,10 +206,8 @@ struct FixtureFailure: LocalizedError {
         let url = "open https://example.com/a_b"
         let cases: [(String, String, [String], Bool)] = [
             (source, "Do not change src/main.swift.", [], true), (source, "Do change src/main.swift.", [], false),
-            (source, "Do not change src/Main.swift.", [], false),
-            ("use KuroSpeak now", "Use KuroSpeak now.", ["KuroSpeak"], true),
-            ("use KuroSpeak now", "Use kurospeak now.", ["KuroSpeak"], false),
-            (url, "Open HTTPS://example.com/a_b.", [], false),
+            (source, "Do not change src/Main.swift.", [], false), (url, "Open HTTPS://example.com/a_b.", [], false),
+            ("use KuroSpeak now", "Use KuroSpeak now.", ["KuroSpeak"], true), ("use KuroSpeak now", "Use kurospeak now.", ["KuroSpeak"], false),
             ("call parseJSON first", "Call parseJSON first.", [], true),
             ("call parseJSON first", "Call parsejson first.", [], false), ("hello", "   \n", [], false),
             ("hello world how are you", "Hello world, how are you?", [], true),
@@ -217,7 +215,11 @@ struct FixtureFailure: LocalizedError {
             ("git push --force", "Git push force.", [], false), ("it was -5 degrees", "It was 5 degrees.", [], false),
             ("5%", "5", [], false), ("open main.swift", "Open Main.swift.", [], false),
             ("add #urgent", "Add urgent.", [], false), ("use c++ here", "Use C here.", [], false),
-            ("a well-known fix", "A well-known fix.", [], true),
+            ("a well-known fix", "A well-known fix.", [], true), ("git push --force", "Git push ---force.", [], false),
+            ("use c++ or c", "Use C or c++.", [], false), ("I paid 5", "I paid $5.", [], false),
+            ("open /tmp/..", "Open /tmp/.", [], false), ("hello world", "Hello\nworld.", [], false),
+            ("well, I’ll go", "Well, I ll go.", [], false), ("please re-sign", "Please re sign.", [], false),
+            ("wait — really?", "Wait, really?", [], true), ("¿cómo estás?", "¿Cómo estás?", [], true),
             ("if ready:\n    run()", "If ready run.", [], false), ("Best,\nGreg.", "best, greg.", [], false),
         ]
         for (original, rewritten, vocabulary, expected) in cases {

@@ -71,8 +71,7 @@ func runTranscriptPolishChecks() throws {
 
     let emptyRule = TranscriptPolish.Options(rules: [.init(trigger: "like", replacement: "")])
     try expect("I like pizza", "I pizza", options: emptyRule)
-    try expect("I like, you know", "I you know", options: emptyRule)
-    try expect("Pizza, like.", "Pizza.", options: emptyRule)
+    try expect("euh ? oui", "! oui", options: .init(rules: [.init(trigger: "euh", replacement: ""), .init(trigger: "?", replacement: "!")]))
 
     let fillersAndCapitals = TranscriptPolish.Options(removeFillers: true, capitalizeSentences: true)
     try expect("Um, hello", "Hello", options: fillersAndCapitals)

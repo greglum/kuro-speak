@@ -61,10 +61,11 @@ enum TranscriptPolish {
                     if let last = rule.replacement.last(where: { !$0.isWhitespace }) {
                         sentenceStart = ".!?".contains(last)
                     }
-                    cursor = rule.replacement.isEmpty ? skipFillerSeparator(
-                        in: source, from: end, result: &result,
-                        sentenceStart: sentenceStart, openingDelimiters: openingDelimiters
-                    ) : end
+                    cursor = end
+                    // A deleted word must not leave two spaces behind.
+                    if rule.replacement.isEmpty, result.last?.isWhitespace ?? true {
+                        while cursor < source.endIndex, source[cursor] == " " { cursor = source.index(after: cursor) }
+                    }
                     continue transcript
                 }
             }

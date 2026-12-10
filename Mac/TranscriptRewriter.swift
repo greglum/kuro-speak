@@ -1,42 +1,42 @@
 import Foundation
 import FoundationModels
 
-/// Decides whether a model rewrite may replace the original transcript. The rewrite must keep
-/// the exact word sequence (so a dropped "not" can never slip through) and every technical
-/// token verbatim. Only punctuation and capitalization may change. Multiline text is never
-/// rewritten, because the model can flatten its line structure.
+/// Decides whether a model rewrite may replace the original transcript. Both texts are split on
+/// whitespace and compared word by word, so no word can be dropped, added, split, or moved.
+/// Plain words may change case only. Anything else (digits, flags, paths, dotted names, `#tag`,
+/// `c++`, camelCase) must match exactly. Multiline text is never rewritten.
 enum RewriteGuard {
-    static func normalizedTokens(_ text: String) -> [String] {
-        text.lowercased().split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(String.init)
-    }
-
-    /// Whitespace tokens that look technical: anything beyond letters, apostrophes, and inner
-    /// hyphens (digits, flags, paths, dotted names, `#tag`, `c++`), or internal capitals such as
-    /// camelCase. Only wrapping quotes, brackets, and trailing sentence punctuation are trimmed.
-    static func extractProtectedTokens(_ text: String) -> [String] {
-        text.split(whereSeparator: \.isWhitespace).compactMap { piece in
-            let trimmed = trimEdgePunctuation(piece)
-            guard !trimmed.isEmpty else { return nil }
-            let isProtected = trimmed.contains(where: { !($0.isLetter || "'’-".contains($0)) })
-                || trimmed.hasPrefix("-")
-                || trimmed.dropFirst().contains(where: \.isUppercase)
-            return isProtected ? String(trimmed) : nil
-        }
-    }
-
     static func accept(original: String, rewritten: String, customVocabulary: [String] = []) -> Bool {
-        let candidate = rewritten.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !original.contains(where: \.isNewline), !candidate.isEmpty,
-              normalizedTokens(original) == normalizedTokens(candidate) else { return false }
-        let vocabulary = customVocabulary.filter { !$0.isEmpty && original.contains($0) }
-        return (extractProtectedTokens(original) + vocabulary).allSatisfy { candidate.contains($0) }
+        guard !original.contains(where: \.isNewline), !rewritten.contains(where: \.isNewline) else { return false }
+        let before = words(original), after = words(rewritten)
+        guard !before.isEmpty, before.count == after.count else { return false }
+        for (old, new) in zip(before, after) {
+            let isPlain = old.allSatisfy { $0.isLetter || $0 == "'" || $0 == "-" } && !old.hasPrefix("-")
+                && !old.dropFirst().contains(where: \.isUppercase)
+            guard isPlain ? old.lowercased() == new.lowercased() : old == new else { return false }
+        }
+        return customVocabulary.allSatisfy { $0.isEmpty || !original.contains($0) || rewritten.contains($0) }
     }
 
-    private static func trimEdgePunctuation(_ token: Substring) -> Substring {
-        var result = token
-        while let first = result.first, "\"'“‘([{".contains(first) { result.removeFirst() }
-        while let last = result.last, ".,!?;:…\"'”’)]}".contains(last) { result.removeLast() }
-        return result
+    /// Whitespace-separated words without the prose punctuation around them: wrapping quotes and
+    /// brackets, trailing sentence marks (at most one period, so `/tmp/..` stays distinct), and
+    /// standalone dashes.
+    private static func words(_ text: String) -> [String] {
+        text.replacingOccurrences(of: "’", with: "'").split(whereSeparator: \.isWhitespace).compactMap { piece in
+            var word = piece.drop(while: { "\"'“‘([{¿¡—–".contains($0) })
+            var droppedPeriod = false
+            while let last = word.last {
+                if ",!?;:…\"'”)]}—–".contains(last) {
+                    word.removeLast()
+                } else if last == ".", !droppedPeriod {
+                    word.removeLast()
+                    droppedPeriod = true
+                } else {
+                    break
+                }
+            }
+            return word.isEmpty ? nil : String(word)
+        }
     }
 }
 
