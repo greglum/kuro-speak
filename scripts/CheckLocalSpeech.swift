@@ -215,6 +215,12 @@ struct CheckLocalSpeech {
         }
 
         let stagingFile = directory.appendingPathComponent(".tmp-\(UUID().uuidString)-delivery.json")
+        try Data().write(to: stagingFile)
+        session.sweepExpiredDeliveries()
+        guard exists(stagingFile) else { throw SessionFixtureError("Sweep removed an in-progress staging file") }
+        try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -60)], ofItemAtPath: stagingFile.path)
+        session.sweepExpiredDeliveries()
+        guard !exists(stagingFile) else { throw SessionFixtureError("Sweep kept an abandoned staging file") }
         try session.publish(ready)
         try session.send(.init(ticket: ready.ticket, action: .cancelRecording))
         try session.writeDelivery("clear-queued", for: claim, expiresAt: 102.0)

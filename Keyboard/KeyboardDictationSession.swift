@@ -15,7 +15,7 @@ extension DictationKeyboard {
         }
         if let sendError, sendError.ticket == status.ticket, ContinuousClock.now < sendError.until {
             displayedTicket = status.ticket
-            show("Could not connect to Kuro Speak.", button: "Retry")
+            show("Could not connect to Kuro Speak.", button: "Retry", announce: status.phase != .recording)
             return
         }
         sendError = nil
@@ -60,7 +60,9 @@ extension DictationKeyboard {
                 show(status.message ?? "Microphone session active", button: "Dictate", symbol: "mic.fill")
             }
         case .recording:
-            show("Recording…", button: "Finish", symbol: "stop.fill", canCancel: true)
+            // Not announced: VoiceOver would speak into the live microphone.
+            lastAnnouncement = nil
+            show("Recording…", button: "Finish", symbol: "stop.fill", canCancel: true, announce: false)
         case .processing:
             show(status.message ?? "Transcribing…", button: "Working", enabled: false)
         case .result:
@@ -112,7 +114,7 @@ extension DictationKeyboard {
             refresh()
         } catch {
             sendError = (status.ticket, effectiveControl, ContinuousClock.now.advanced(by: .seconds(2)))
-            show("Could not connect to Kuro Speak.", button: "Retry")
+            show("Could not connect to Kuro Speak.", button: "Retry", announce: status.phase != .recording)
         }
     }
 
@@ -129,6 +131,7 @@ extension DictationKeyboard {
         dictateButton.configuration?.image = symbol.flatMap { UIImage(systemName: $0) }
         dictateButton.configuration?.imagePadding = 6
         dictateButton.isEnabled = enabled
+        dictateButton.accessibilityValue = canCancel ? "Recording" : nil
         cancelButton.isHidden = !canCancel
         if announce, isVisible, text != lastAnnouncement {
             lastAnnouncement = text

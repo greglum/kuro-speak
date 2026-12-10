@@ -171,9 +171,9 @@ final class DictationMicrophone {
     func finish() throws -> URL {
         guard let url = fileURL else { throw DictationError.emptyRecording }
         fileURL = nil
+        // Closing works after the engine has stopped, so an interrupted recording survives.
         do {
             try recording.close()
-            guard isActive else { throw DictationError.microphoneInterrupted }
             return url
         } catch {
             try? FileManager.default.removeItem(at: url)

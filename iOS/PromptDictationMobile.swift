@@ -48,7 +48,8 @@ private struct MobileDictationView: View {
     }
 
     private func announce(_ text: String) {
-        guard scenePhase == .active, UIAccessibility.isVoiceOverRunning else { return }
+        // Nothing is spoken while recording, so VoiceOver stays out of the microphone.
+        guard dictation.phase != .recording, scenePhase == .active, UIAccessibility.isVoiceOverRunning else { return }
         let announcement = NSAttributedString(
             string: text,
             attributes: [.accessibilitySpeechQueueAnnouncement: true]
@@ -156,11 +157,10 @@ private struct MobileDictationView: View {
             .navigationTitle("Kuro Speak")
             .onChange(of: dictation.phase) { _, phase in
                 switch phase {
-                case .recording: announce("Recording")
                 case .processing: announce("Transcribing")
                 case .result: announce("Transcript ready")
                 case .delivering: announce("Finishing keyboard insertion")
-                case .ready, .recovery, .failed: break
+                case .ready, .recording, .recovery, .failed: break
                 }
             }
             .onChange(of: dictation.message) { _, message in
@@ -171,18 +171,12 @@ private struct MobileDictationView: View {
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification).receive(on: DispatchQueue.main)) { event in
             guard event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ==
                 AVAudioSession.InterruptionType.began.rawValue else { return }
-            dictation.end(
-                message: "The microphone was interrupted. Start a new session when ready.",
-                preserveTranscript: true
-            )
+            dictation.interrupt(message: "The microphone was interrupted. Start a new session when ready.")
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: DispatchQueue.main)) { event in
             guard let raw = event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                   AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
-            dictation.end(
-                message: "The audio route changed. Start a new session when ready.",
-                preserveTranscript: true
-            )
+            dictation.interrupt(message: "The audio route changed. Start a new session when ready.")
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification).receive(on: DispatchQueue.main)) { _ in
             dictation.mediaServicesReset()

@@ -110,6 +110,11 @@ struct KeyboardSession {
         guard let files = try? FileManager.default.contentsOfDirectory(at: container, includingPropertiesForKeys: nil) else {
             return
         }
+        // A write interrupted before its rename can leave transcript text behind. The age check spares live writes.
+        for url in files where isStagingFile(url) {
+            let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            if let modified, modified.timeIntervalSinceNow < -10 { try? FileManager.default.removeItem(at: url) }
+        }
         for url in files where isDeliveryFile(url) {
             guard let payload = read(Payload.self, url.lastPathComponent) else {
                 try? FileManager.default.removeItem(at: url)
