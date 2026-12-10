@@ -145,11 +145,7 @@ final class MobileDictation {
         let retained = (wasActive && preserveTranscript && !alreadyCompleted) ? (transcript ?? deliveryText) : nil
         if retained != nil && (wasRecovery || wasDelivering) {
             let warning = "Insertion wasn’t confirmed. Check the draft before copying the transcript."
-            if let existing = endMessage {
-                endMessage = "\(existing) \(warning)"
-            } else {
-                endMessage = warning
-            }
+            endMessage = endMessage.map { "\($0) \(warning)" } ?? warning
         } else if endMessage == nil {
             if keptTranscription {
                 endMessage = "Session ended. Finishing transcription below."
@@ -189,18 +185,22 @@ final class MobileDictation {
     private func retainTranscript(_ text: String, message: String? = nil) {
         if let message { self.message = message }
         clearRecoveryTimer()
+        // A wall-clock deadline, so time spent suspended counts toward the 45 seconds.
+        let expiry = ContinuousClock.now.advanced(by: .seconds(45))
+        deadline = expiry
         recoveryTimer = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(45)) } catch { return }
+            do { try await Task.sleep(until: expiry, clock: .continuous) } catch { return }
             guard !Task.isCancelled else { return }
-            self?.clearRetainedTranscript()
+            self?.expireRetainedTranscript()
         }
         transcript = text
     }
 
-    private func clearRetainedTranscript() {
-        guard !isActive else { return }
+    /// Also called when the app becomes active, before a stale transcript can be shown.
+    func expireRetainedTranscript() {
+        guard !isActive, transcript != nil, ContinuousClock.now >= deadline else { return }
         transcript = nil
-        recoveryTimer = nil
+        clearRecoveryTimer()
         message = "Transcript cleared after 45 seconds."
     }
 

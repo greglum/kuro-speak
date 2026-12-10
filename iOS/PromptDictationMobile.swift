@@ -155,6 +155,9 @@ private struct MobileDictationView: View {
                 }
             }
             .navigationTitle("Kuro Speak")
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { dictation.expireRetainedTranscript() }
+            }
             .onChange(of: dictation.phase) { _, phase in
                 switch phase {
                 case .processing: announce("Transcribing")
