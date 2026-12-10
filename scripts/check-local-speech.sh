@@ -24,7 +24,9 @@ cleanup() {
     fi
     rm -rf -- "$scratch"
 }
-trap cleanup EXIT
+# Under bash 3.2 an unbound-variable error exits with the trap's status, so the trap must fail unless the run finished.
+completed=0
+trap 'cleanup; [ "$completed" -eq 1 ] || exit 1' EXIT
 trap 'cleanup; trap - EXIT INT; kill -INT "$$"' INT
 trap 'cleanup; trap - EXIT TERM; kill -TERM "$$"' TERM
 trap 'cleanup; trap - EXIT HUP; kill -HUP "$$"' HUP
@@ -189,3 +191,4 @@ else
     set -- "$scratch/fixture.aiff" "$scratch"
 fi
 run_fixture "Local speech" "$scratch/transcribe" "$@"
+completed=1
