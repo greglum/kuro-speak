@@ -265,6 +265,12 @@ final class MacDictation {
             guard micOK else { throw DictationError.microphoneDenied }
             try await session.prepareAndStart(
                 settings: settings,
+                onDownload: { [weak self] in
+                    guard let self, isPreparing(id), status != "Downloading speech files…" else { return }
+                    status = "Downloading speech files…"
+                    hud.update(.preparing(message: status))
+                    announce(status)
+                },
                 onVolatile: { [weak self] preview in
                     guard let self, phase == .recording(id) else { return }
                     active.livePreviewText = preview

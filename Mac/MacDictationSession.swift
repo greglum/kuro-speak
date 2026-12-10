@@ -142,10 +142,14 @@ final class MacDictationSession {
     }
 
     func prepareAndStart(
-        settings: MacSettings, onVolatile: (@MainActor (String) -> Void)?, onFailure: (@MainActor (Error) -> Void)?
+        settings: MacSettings, onDownload: (@MainActor @Sendable () -> Void)? = nil,
+        onVolatile: (@MainActor (String) -> Void)?, onFailure: (@MainActor (Error) -> Void)?
     ) async throws {
         localeIdentifier = settings.localeIdentifier
-        let locale = try await SpeechAssets.ensureInstalled(locale: Locale(identifier: settings.localeIdentifier))
+        // Progress below 1 means speech files are really downloading; an installed language reports only 1.
+        let locale = try await SpeechAssets.ensureInstalled(locale: Locale(identifier: settings.localeIdentifier)) {
+            if $0 < 1 { onDownload?() }
+        }
         try Task.checkCancellation()
         prewarmRewriterIfNeeded(enabled: settings.experimentalAICleanupEnabled)
         await waitForIdleSpeech()
