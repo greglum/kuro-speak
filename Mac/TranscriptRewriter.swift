@@ -3,39 +3,47 @@ import FoundationModels
 
 /// Decides whether a model rewrite may replace the original transcript. Both texts are split on
 /// whitespace and compared word by word, so no word can be dropped, added, split, or moved.
-/// Plain words may change case only. Anything else (digits, flags, paths, dotted names, `#tag`,
-/// `c++`, camelCase) must match exactly. Multiline text is never rewritten.
+/// Plain prose words may change case and gain punctuation. Anything else (digits, flags, paths,
+/// dotted names, `#tag`, `c++`, camelCase, vocabulary) must match scalar for scalar, apart from
+/// one trailing sentence mark. Multiline text is never rewritten. Rejecting is always safe.
 enum RewriteGuard {
     static func accept(original: String, rewritten: String, customVocabulary: [String] = []) -> Bool {
         guard !original.contains(where: \.isNewline), !rewritten.contains(where: \.isNewline) else { return false }
-        let before = words(original), after = words(rewritten)
+        let before = pieces(original), after = pieces(rewritten)
         guard !before.isEmpty, before.count == after.count else { return false }
-        for (old, new) in zip(before, after) {
-            let isPlain = old.allSatisfy { $0.isLetter || $0 == "'" || $0 == "-" } && !old.hasPrefix("-")
-                && !old.dropFirst().contains(where: \.isUppercase)
-            guard isPlain ? old.lowercased() == new.lowercased() : old == new else { return false }
-        }
-        return customVocabulary.allSatisfy { $0.isEmpty || !original.contains($0) || rewritten.contains($0) }
+        let vocabulary = Set(customVocabulary), marks = ".,!?;:"
+        func same(_ a: Substring, _ b: Substring) -> Bool { a.unicodeScalars.elementsEqual(b.unicodeScalars) }
+        return zip(before, after).allSatisfy { old, new in
+            let (a, b) = (Word(old), Word(new))
+            if a.isPlain, b.isPlain, !vocabulary.contains(a.core) {
+                return a.core.lowercased() == b.core.lowercased()
+                    && (a.lead.isEmpty || a.lead == b.lead) && (a.closers.isEmpty || a.closers == b.closers)
+            }
+            return same(old, new) || (marks.contains(new.last!) && same(old, new.dropLast()))
+                || (marks.contains(old.last!) && marks.contains(new.last!) && same(old.dropLast(), new.dropLast()))
+        } && customVocabulary.allSatisfy { $0.isEmpty || !original.contains($0) || rewritten.contains($0) }
     }
 
-    /// Whitespace-separated words without the prose punctuation around them: wrapping quotes and
-    /// brackets, trailing sentence marks (at most one period, so `/tmp/..` stays distinct), and
-    /// standalone dashes.
-    private static func words(_ text: String) -> [String] {
-        text.replacingOccurrences(of: "’", with: "'").split(whereSeparator: \.isWhitespace).compactMap { piece in
-            var word = piece.drop(while: { "\"'“‘([{¿¡—–".contains($0) })
-            var droppedPeriod = false
-            while let last = word.last {
-                if ",!?;:…\"'”)]}—–".contains(last) {
-                    word.removeLast()
-                } else if last == ".", !droppedPeriod {
-                    word.removeLast()
-                    droppedPeriod = true
-                } else {
-                    break
-                }
-            }
-            return word.isEmpty ? nil : String(word)
+    /// An em dash only separates prose, so it counts as a space.
+    private static func pieces(_ text: String) -> [Substring] {
+        text.replacingOccurrences(of: "—", with: " ").split(whereSeparator: \.isWhitespace)
+    }
+
+    /// One whitespace-separated piece split into opening punctuation, the word, and closing
+    /// quotes or brackets. Quotes and brackets present in the original must survive.
+    private struct Word {
+        let lead: String, core: String, closers: String
+        var isPlain: Bool {
+            !core.isEmpty && core.allSatisfy { $0.isLetter || $0 == "'" || $0 == "-" } && !core.hasPrefix("-")
+                && !core.dropFirst().contains(where: \.isUppercase)
+        }
+
+        init(_ piece: Substring) {
+            let body = piece.drop(while: { "\"'“‘([{¿¡".contains($0) })
+            let tail = body.reversed().prefix(while: { ".,!?;:…\"'”’)]}".contains($0) })
+            lead = String(piece.prefix(piece.count - body.count))
+            core = body.dropLast(tail.count).replacingOccurrences(of: "’", with: "'")
+            closers = String(tail.filter { "\"'”’)]}".contains($0) })
         }
     }
 }
