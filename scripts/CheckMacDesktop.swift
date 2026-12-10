@@ -211,8 +211,7 @@ struct FixtureFailure: LocalizedError {
             ("hello world how are you", "Hello world, how are you?", [], true), ("say hello world.", "Say \"hello world.\"", [], true),
             ("git push --force", "Git push force.", [], false), ("git push --force", "Git push ---force.", [], false),
             ("it was -5 degrees", "It was 5 degrees.", [], false), ("it was –5 degrees", "It was 5 degrees", [], false),
-            ("5%", "5", [], false), ("I paid 5", "I paid $5.", [], false), ("open main.swift", "Open Main.swift.", [], false),
-            ("add #urgent", "Add urgent.", [], false), ("use c++ or c", "Use C or c++.", [], false), ("git add .", "git add", [], false),
+            ("5%", "5", [], false), ("I paid 5", "I paid $5.", [], false), ("open main.swift", "Open Main.swift.", [], false), ("add #urgent", "Add urgent.", [], false), ("use c++ or c", "Use C or c++.", [], false), ("git add .", "git add", [], false),
             ("open /tmp/..", "Open /tmp/.", [], false), ("git commit -m \"hello world\"", "git commit -m hello world", [], false),
             ("open /tmp/O’Neil.txt", "Open /tmp/O'Neil.txt.", [], false), ("open example.com/K", "Open example.com/\u{212A}.", [], false),
             ("do it now", "Do IT now.", [], false), ("I met alice at Alice Springs", "I met Alice at alice Springs.", ["Alice"], false),
@@ -220,7 +219,8 @@ struct FixtureFailure: LocalizedError {
             ("well, I’ll go", "Well, I ll go.", [], false), ("please re-sign", "Please re sign.", [], false),
             ("a well-known fix", "A well-known fix.", [], true), ("well... maybe", "Well… maybe.", [], true),
             ("wait — really?", "Wait, really?", [], true), ("wait—really?", "Wait, really?", [], true),
-            ("¿cómo estás?", "¿Cómo estás?", [], true), ("i don’t know", "I don't know.", [], true),
+            ("¿cómo estás?", "¿Cómo estás?", [], true), ("i don’t know", "I don't know.", [], true), ("git add .", "git add !", [], false),
+            ("it was —5 degrees", "It was 5 degrees.", [], false), ("echo \"a b\"", "echo \"a\" b\"", [], false),
         ]
         for (original, rewritten, vocabulary, expected) in cases {
             try require(

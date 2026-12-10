@@ -8,25 +8,34 @@ import FoundationModels
 /// one trailing sentence mark. Multiline text is never rewritten. Rejecting is always safe.
 enum RewriteGuard {
     static func accept(original: String, rewritten: String, customVocabulary: [String] = []) -> Bool {
-        guard !original.contains(where: \.isNewline), !rewritten.contains(where: \.isNewline) else { return false }
-        let before = pieces(original), after = pieces(rewritten)
-        guard !before.isEmpty, before.count == after.count else { return false }
+        // Only plain spaces may separate rewritten words, and existing quotes and brackets must balance.
+        guard !original.contains(where: \.isNewline), rewritten.allSatisfy({ !$0.isWhitespace || $0 == " " }) else { return false }
+        let before = pieces(original), after = pieces(rewritten), wrappers = wrapperCount(original)
+        guard !before.isEmpty, before.count == after.count, wrappers == 0 || wrappers == wrapperCount(rewritten)
+        else { return false }
         let vocabulary = Set(customVocabulary), marks = ".,!?;:"
         func same(_ a: Substring, _ b: Substring) -> Bool { a.unicodeScalars.elementsEqual(b.unicodeScalars) }
         return zip(before, after).allSatisfy { old, new in
             let (a, b) = (Word(old), Word(new))
             if a.isPlain, b.isPlain, !vocabulary.contains(a.core) {
-                return a.core.lowercased() == b.core.lowercased()
+                return same(a.core.lowercased()[...], b.core.lowercased()[...])
                     && (a.lead.isEmpty || a.lead == b.lead) && (a.closers.isEmpty || a.closers == b.closers)
             }
             return same(old, new) || (marks.contains(new.last!) && same(old, new.dropLast()))
-                || (marks.contains(old.last!) && marks.contains(new.last!) && same(old.dropLast(), new.dropLast()))
-        } && customVocabulary.allSatisfy { $0.isEmpty || !original.contains($0) || rewritten.contains($0) }
+                || (old.count > 1 && marks.contains(old.last!) && marks.contains(new.last!) && same(old.dropLast(), new.dropLast()))
+        } && customVocabulary.allSatisfy {
+            $0.isEmpty || original.components(separatedBy: $0).count <= rewritten.components(separatedBy: $0).count
+        }
     }
 
-    /// An em dash only separates prose, so it counts as a space.
+    private static func wrapperCount(_ text: String) -> Int { text.count(where: { "\"“”‘([{)]}".contains($0) }) }
+
+    /// Whitespace-separated pieces. An em dash between plain words also separates them.
     private static func pieces(_ text: String) -> [Substring] {
-        text.replacingOccurrences(of: "—", with: " ").split(whereSeparator: \.isWhitespace)
+        text.split(whereSeparator: \.isWhitespace).flatMap { piece in
+            let parts = piece.split(separator: "—")
+            return parts.allSatisfy { Word($0).isPlain } ? parts : [piece]
+        }
     }
 
     /// One whitespace-separated piece split into opening punctuation, the word, and closing
