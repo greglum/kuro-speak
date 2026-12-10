@@ -181,6 +181,9 @@ private struct MobileDictationView: View {
             .onChange(of: dictation.message) { _, message in
                 if let message { announce(message) }
             }
+            .onChange(of: dictation.isActive) { _, active in
+                if active { announce("Microphone active") }
+            }
         }
         .shelfwakeTint()
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification).receive(on: DispatchQueue.main)) { event in
