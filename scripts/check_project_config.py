@@ -11,7 +11,7 @@ SCANNED_DIR_SUFFIXES = {".swift"}  # every file kind allowed in SCANNED_DIRS; th
 SCANNED_DIR_IGNORED_NAMES = {".DS_Store"}
 TOP_LEVEL_KEYS = {"name", "options", "settings", "packages", "targets", "schemes"}
 # Target keys that add build steps or unscanned build settings.
-FORBIDDEN_TARGET_KEYS = {"configFiles", "preBuildScripts", "postCompileScripts", "postBuildScripts"}
+FORBIDDEN_TARGET_KEYS = {"configFiles", "preBuildScripts", "postCompileScripts", "postBuildScripts", "buildRules", "buildToolPlugins"}
 SHELFWAKE_URL = "https://github.com/greglum/shelfwake.git"
 PACKAGE_KEYS = {"url", "from"}
 DEPENDENCY_KEYS = {"package", "target", "embed"}
@@ -210,6 +210,10 @@ end
             not isinstance(shelfwake, dict) or shelfwake.get("url") != SHELFWAKE_URL or not set(shelfwake) <= PACKAGE_KEYS))
     ):
         fail(yaml_path, line, f"packages must contain only Shelfwake from {SHELFWAKE_URL} with keys {sorted(PACKAGE_KEYS)} (PACKAGE_KEYS in scripts/check_project_config.py)")
+    # Scheme pre and post actions run scripts too.
+    for path in sorted(key_lines):
+        if path.startswith("schemes/") and path.rsplit("/", 1)[-1] in ("preActions", "postActions"):
+            fail(yaml_path, key_lines[path], f"{path} is not allowed: scheme actions run unscanned scripts")
     targets, line = project_value("targets")
     if not isinstance(targets, dict):
         fail(yaml_path, line, "targets must be a mapping")
