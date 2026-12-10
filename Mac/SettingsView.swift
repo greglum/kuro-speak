@@ -33,7 +33,7 @@ struct SettingsView: View {
     let onCopyHistory: @MainActor (String) -> Void
     let onOpenOnboarding: @MainActor () -> Void
 
-    private static let loginApprovalHint = "Approve Kuro Speak in System Settings → General → Login Items."
+    private static let loginApprovalHint = "Approve Kuro Speak in System Settings → General → Login Items & Extensions."
 
     @State private var selection: SettingsSection? = .general
     @State private var loginStatus: SMAppService.Status = .notRegistered
@@ -120,11 +120,11 @@ struct SettingsView: View {
             }
             Section("Behavior") {
                 Toggle("Launch at login", isOn: loginToggle)
-                    .accessibilityValue("Needs approval in Login Items", isEnabled: loginStatus == .requiresApproval)
+                    .accessibilityValue("Needs approval in Login Items & Extensions", isEnabled: loginStatus == .requiresApproval)
                 if loginStatus == .requiresApproval {
                     Text(Self.loginApprovalHint)
                         .font(.caption).foregroundStyle(.secondary)
-                    Button("Open Login Items", action: SMAppService.openSystemSettingsLoginItems)
+                    Button("Open Login Items & Extensions", action: SMAppService.openSystemSettingsLoginItems)
                 }
                 if let launchAtLoginError, loginStatus != .requiresApproval { Text(launchAtLoginError).font(.caption).foregroundStyle(KuroDesign.errorTint) }
                 Toggle("Show live transcript in HUD", isOn: $s.showLivePreviewInHUD)
