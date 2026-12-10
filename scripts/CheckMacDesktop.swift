@@ -216,6 +216,8 @@ struct FixtureFailure: LocalizedError {
             ("say hello world.", "Say \"hello world.\"", [], true),
             ("git push --force", "Git push force.", [], false), ("it was -5 degrees", "It was 5 degrees.", [], false),
             ("5%", "5", [], false), ("open main.swift", "Open Main.swift.", [], false),
+            ("add #urgent", "Add urgent.", [], false), ("use c++ here", "Use C here.", [], false),
+            ("a well-known fix", "A well-known fix.", [], true),
             ("if ready:\n    run()", "If ready run.", [], false), ("Best,\nGreg.", "best, greg.", [], false),
         ]
         for (original, rewritten, vocabulary, expected) in cases {

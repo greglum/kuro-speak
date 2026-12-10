@@ -10,17 +10,15 @@ enum RewriteGuard {
         text.lowercased().split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(String.init)
     }
 
-    /// Whitespace tokens that look technical: digits, flags, paths, dotted names, snake_case,
-    /// backticks, URLs, or internal capitals such as camelCase. Only wrapping quotes, brackets,
-    /// and trailing sentence punctuation are trimmed.
+    /// Whitespace tokens that look technical: anything beyond letters, apostrophes, and inner
+    /// hyphens (digits, flags, paths, dotted names, `#tag`, `c++`), or internal capitals such as
+    /// camelCase. Only wrapping quotes, brackets, and trailing sentence punctuation are trimmed.
     static func extractProtectedTokens(_ text: String) -> [String] {
         text.split(whereSeparator: \.isWhitespace).compactMap { piece in
             let trimmed = trimEdgePunctuation(piece)
             guard !trimmed.isEmpty else { return nil }
-            let isProtected = trimmed.contains(where: { $0.isNumber || "/\\_`".contains($0) })
+            let isProtected = trimmed.contains(where: { !($0.isLetter || "'’-".contains($0)) })
                 || trimmed.hasPrefix("-")
-                || trimmed.contains(#/\w\.\w/#)
-                || trimmed.contains("://")
                 || trimmed.dropFirst().contains(where: \.isUppercase)
             return isProtected ? String(trimmed) : nil
         }
