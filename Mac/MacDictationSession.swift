@@ -83,12 +83,13 @@ final class MacDictationSession {
         let requiresManualPaste = outcome == .manualCopy && target?.kind == .pasteOnly(isTerminal: true)
             && (text.contains("\n") || text.contains("\r"))
         // Secure Input makes the target check fail even though focus never moved.
-        let blocked = IsSecureEventInputEnabled() ? secureInputMessage : "Destination changed."
+        let secure = IsSecureEventInputEnabled()
+        let blocked = secure ? secureInputMessage : "Destination changed."
         let info: (String, Bool, Bool, String) = switch outcome {
         case .inserted: ("Transcript inserted", false, false, "Inserted")
         case .pasteRequested: (options.restoreClipboard ? "Paste requested." : "Paste requested. Transcript is on the clipboard.", false, false, "Pasted")
         case .clipboardOnly: ("\(blocked) Transcript is on this Mac’s clipboard.", true, true, "Clipboard")
-        case .focusChanged: ("\(blocked) Transcript ready to copy.", true, true, "Focus changed")
+        case .focusChanged: ("\(blocked) Transcript ready to copy.", true, true, secure ? "Secure Input" : "Focus changed")
         case .clipboardChanged: ("Clipboard changed while recording. Transcript ready to copy.", true, true, "Clipboard changed")
         case .manualCopy: (requiresManualPaste ? terminalMultilineMessage : missingMessage, true, true, "Ready to copy")
         case .unconfirmed: ("Check the destination before copying the transcript.", true, true, "Unconfirmed")
