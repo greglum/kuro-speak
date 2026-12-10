@@ -124,7 +124,12 @@ private struct MobileDictationView: View {
                 if dictation.isActive {
                     Section {
                         Button("End Keyboard Session", role: .destructive) {
-                            dictation.end(preserveTranscript: true)
+                            // Ending mid-recording must transcribe the take, not delete it.
+                            if dictation.phase == .recording {
+                                dictation.interrupt(message: "Session ended.")
+                            } else {
+                                dictation.end(preserveTranscript: true)
+                            }
                         }
                         .buttonStyle(.bordered)
                     }
