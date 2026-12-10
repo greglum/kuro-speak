@@ -4,6 +4,7 @@ import SwiftUI
 struct DictionaryRulesSettings: View {
     @Bindable var settings: MacSettings
     @FocusState private var focusedField: RuleField?
+    @State private var sample = ""
 
     var body: some View {
         Form {
@@ -37,6 +38,20 @@ struct DictionaryRulesSettings: View {
                     // The new row has to exist before it can take focus.
                     Task { focusedField = .trigger(rule.id) }
                 }
+            }
+            Section("Try Your Rules") {
+                TextField("Sample phrase", text: $sample)
+                if !sample.isEmpty {
+                    LabeledContent("Result") {
+                        Text(TranscriptPolish.apply(String(sample.prefix(500)), options: .init(
+                            rules: settings.dictionaryRules,
+                            removeFillers: settings.removeFillers && settings.localeIdentifier.hasPrefix("en"),
+                            capitalizeSentences: settings.capitalizeSentences
+                        ))).textSelection(.enabled)
+                    }
+                }
+                Text("Shows your rules and cleanup on typed text. AI cleanup is not included.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

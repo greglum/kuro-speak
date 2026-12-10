@@ -4,6 +4,7 @@ import SwiftUI
 struct CompanionTextSettingsView: View {
     @Bindable var preferences: CompanionTextPreferences
     @FocusState private var focusedField: RuleField?
+    @State private var sample = ""
 
     var body: some View {
         Form {
@@ -38,6 +39,19 @@ struct CompanionTextSettingsView: View {
                     // The new row has to exist before it can take focus.
                     Task { focusedField = .trigger(rule.id) }
                 }
+            }
+
+            Section("Try Your Rules") {
+                TextField("Sample phrase", text: $sample)
+                if !sample.isEmpty {
+                    LabeledContent("Result") {
+                        Text(TranscriptPolish.apply(String(sample.prefix(500)), options: preferences.polishOptions))
+                            .textSelection(.enabled)
+                    }
+                }
+                Text("Shows your rules and cleanup on typed text.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .navigationTitle("Text & Dictionary")

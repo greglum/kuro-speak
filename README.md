@@ -10,7 +10,7 @@ Kuro Speak 1.0.0 is a menu bar dictation app for macOS 26 Tahoe. It also include
 
 The floating Liquid Glass HUD leaves the editor focused. It shows the timer, input level, and an optional live transcript from the streaming `SpeechAnalyzer`. If insertion fails or needs confirmation, use **Copy** or **Dismiss**, or **Retry** when offered. Focus the intended field before retrying. The pending transcript expires after 45 seconds.
 
-Open **Settings** from the menu bar with **⌘,**. Use **General** to change the global shortcut, trigger mode, or the live transcript in the HUD. **Audio & Language** lists input devices and supported on-device languages. **Text & Dictionary** has custom vocabulary, multiline snippets, filler removal (English only), and sentence capitalization. Optional Apple Foundation Models cleanup adjusts punctuation and casing when the on-device model is available. A guard checks word order and protected technical terms before accepting a rewrite.
+Open **Settings** from the menu bar with **⌘,**. Use **General** to change the global shortcut, trigger mode, or the live transcript in the HUD. **Audio & Language** lists input devices and supported on-device languages. **Text & Dictionary** has custom vocabulary, multiline snippets, filler removal (English only), sentence capitalization, and a field to try your rules on typed text. Optional Apple Foundation Models cleanup adjusts punctuation and casing when the on-device model is available. A guard checks word order and protected technical terms before accepting a rewrite.
 
 ## Permissions and privacy
 
