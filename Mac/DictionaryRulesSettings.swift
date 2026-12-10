@@ -32,7 +32,10 @@ struct DictionaryRulesSettings: View {
                     dictionaryRuleRow(rule)
                 }
                 Button("Add Rule") {
-                    settings.dictionaryRules.append(TranscriptPolish.Rule(trigger: "", replacement: ""))
+                    let rule = TranscriptPolish.Rule(trigger: "", replacement: "")
+                    settings.dictionaryRules.append(rule)
+                    // The new row has to exist before it can take focus.
+                    Task { focusedField = .trigger(rule.id) }
                 }
             }
         }

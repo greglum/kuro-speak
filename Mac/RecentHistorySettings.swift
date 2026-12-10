@@ -10,6 +10,7 @@ struct RecentHistorySettings: View {
             HStack {
                 TextField("Search history", text: $search)
                 Button("Clear All", role: .destructive) { history.clear() }.disabled(history.entries.isEmpty)
+                    .accessibilityLabel("Clear all history")
             }
             if filteredHistory.isEmpty {
                 Text(history.entries.isEmpty ? "No dictations recorded yet." : "No matching entries.").foregroundStyle(.secondary)
@@ -20,7 +21,8 @@ struct RecentHistorySettings: View {
     }
 
     private func historyEntryRow(_ entry: DictationHistoryEntry) -> some View {
-        let summary = entry.timestamp.formatted(date: .abbreviated, time: .shortened)
+        // Seconds keep the button labels apart when two dictations share a minute.
+        let summary = entry.timestamp.formatted(date: .abbreviated, time: .standard)
         return VStack(alignment: .leading, spacing: 4) {
             Text(entry.text).lineLimit(3)
             HStack(spacing: 8) {

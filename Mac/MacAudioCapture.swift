@@ -16,6 +16,10 @@ final class MacAudioCapture {
         let preferredInputUnavailable: Bool
     }
 
+    /// Lets windows that do not own the capture keep VoiceOver announcements out of the microphone.
+    private static weak var runningEngine: AVAudioEngine?
+    static var isAnyCaptureActive: Bool { runningEngine?.isRunning == true }
+
     private var engine: AVAudioEngine?
     private var engineID: UUID?
     private var configurationObserver: (any NSObjectProtocol)?
@@ -88,6 +92,7 @@ final class MacAudioCapture {
         do {
             try engine.start()
             self.engine = engine
+            Self.runningEngine = engine
             self.engineID = id
             self.sink = sessionSink
             return CaptureSession(format: inputFormat, buffers: stream, preferredInputUnavailable: inputUnavailable)

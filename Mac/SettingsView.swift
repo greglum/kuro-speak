@@ -33,6 +33,8 @@ struct SettingsView: View {
     let onCopyHistory: @MainActor (String) -> Void
     let onOpenOnboarding: @MainActor () -> Void
 
+    private static let loginApprovalHint = "Approve Kuro Speak in System Settings → General → Login Items."
+
     @State private var selection: SettingsSection? = .general
     @State private var loginStatus: SMAppService.Status = .notRegistered
     @State private var launchAtLoginError: String?
@@ -65,8 +67,13 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             let status = settings.launchAtLoginStatus
             if status != loginStatus { launchAtLoginError = nil }
-            loginStatus = status
+            updateLoginStatus(status)
         }
+        .onChange(of: launchAtLoginError) { _, error in
+            if let error, loginStatus != .requiresApproval { announceForVoiceOver(error) }
+        }
+        .onChange(of: localeError) { _, error in if let error { announceForVoiceOver(error) } }
+        .onChange(of: permissionsError) { _, error in if let error { announceForVoiceOver(error) } }
         .onDisappear { permissions.stopMonitoring(); cancelLocaleTasks() }
     }
 
@@ -93,7 +100,7 @@ struct SettingsView: View {
             set: { enabled in
                 do { try settings.setLaunchAtLogin(enabled); launchAtLoginError = nil }
                 catch { launchAtLoginError = error.localizedDescription }
-                loginStatus = settings.launchAtLoginStatus
+                updateLoginStatus(settings.launchAtLoginStatus)
             }
         )
         return Form {
@@ -111,8 +118,9 @@ struct SettingsView: View {
             }
             Section("Behavior") {
                 Toggle("Launch at login", isOn: loginToggle)
+                    .accessibilityValue("Needs approval in Login Items", isEnabled: loginStatus == .requiresApproval)
                 if loginStatus == .requiresApproval {
-                    Text("Approve Kuro Speak in System Settings → General → Login Items.")
+                    Text(Self.loginApprovalHint)
                         .font(.caption).foregroundStyle(.secondary)
                     Button("Open Login Items", action: SMAppService.openSystemSettingsLoginItems)
                 }
@@ -122,6 +130,11 @@ struct SettingsView: View {
             Section("Setup") { Button("Open Setup Guide", action: onOpenOnboarding) }
         }
         .formStyle(.grouped)
+    }
+
+    private func updateLoginStatus(_ status: SMAppService.Status) {
+        if status == .requiresApproval, loginStatus != status { announceForVoiceOver(Self.loginApprovalHint) }
+        loginStatus = status
     }
 
     private var audioLanguageSection: some View {
@@ -358,11 +371,12 @@ struct SettingsView: View {
                     downloadProgress = progress
                 }
                 guard !Task.isCancelled, downloadToken == token else { return }
+                announceForVoiceOver("\(info.displayName) downloaded")
                 refreshLocales()
             } catch is CancellationError {
             } catch {
                 guard downloadToken == token else { return }
-                localeError = error.localizedDescription
+                localeError = "\(info.displayName): \(error.localizedDescription)"
             }
         }
     }

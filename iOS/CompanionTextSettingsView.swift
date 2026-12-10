@@ -33,7 +33,10 @@ struct CompanionTextSettingsView: View {
                 }
                 .onDelete(perform: deleteRules)
                 Button("Add Rule") {
-                    preferences.dictionaryRules.append(TranscriptPolish.Rule(trigger: "", replacement: ""))
+                    let rule = TranscriptPolish.Rule(trigger: "", replacement: "")
+                    preferences.dictionaryRules.append(rule)
+                    // The new row has to exist before it can take focus.
+                    Task { focusedField = .trigger(rule.id) }
                 }
             }
         }

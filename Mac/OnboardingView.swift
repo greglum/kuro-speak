@@ -19,6 +19,10 @@ struct OnboardingView: View {
     @State private var scratchpad = ""
     @FocusState private var scratchpadFocused: Bool
 
+    private static let microphoneFallback = "Open System Settings and go to Privacy & Security > Microphone."
+    private static let accessibilityFallback = "Open System Settings and go to Privacy & Security > Accessibility."
+    private static let readyText = "Ready for offline dictation"
+
     private enum Step: Int {
         case permissions = 1, preferences, practice
 
@@ -72,6 +76,7 @@ struct OnboardingView: View {
                             .foregroundStyle(KuroDesign.primaryForeground)
                     }
                     .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
                 }
             }
         }
@@ -83,6 +88,12 @@ struct OnboardingView: View {
             permissions.stopMonitoring()
             cancelDownload()
         }
+        .onChange(of: step) { announceForVoiceOver("Step \(step.rawValue) of 3, \(step.title)") }
+        .onChange(of: microphoneError) { if microphoneError { announceForVoiceOver(Self.microphoneFallback) } }
+        .onChange(of: accessibilityError) { if accessibilityError { announceForVoiceOver(Self.accessibilityFallback) } }
+        .onChange(of: downloadError) { if let downloadError { announceForVoiceOver(downloadError) } }
+        // Medium priority, so a status check on arrival does not cut off the step title.
+        .onChange(of: assetState) { if assetState == .installed { announceForVoiceOver(Self.readyText, priority: .medium) } }
         .onChange(of: locale) {
             assetState = nil
             downloadError = nil
@@ -111,7 +122,7 @@ struct OnboardingView: View {
                         }
                         .accessibilityLabel("Open Microphone System Settings")
                         if microphoneError {
-                            Text("Open System Settings and go to Privacy & Security > Microphone.")
+                            Text(Self.microphoneFallback)
                                 .foregroundStyle(KuroDesign.errorTint)
                         }
                     }
@@ -133,7 +144,7 @@ struct OnboardingView: View {
                             .accessibilityLabel("Open Accessibility System Settings")
                         }
                         if accessibilityError {
-                            Text("Open System Settings and go to Privacy & Security > Accessibility.")
+                            Text(Self.accessibilityFallback)
                                 .foregroundStyle(KuroDesign.errorTint)
                         }
                     }
@@ -205,7 +216,7 @@ struct OnboardingView: View {
         switch assetState {
         case nil: ProgressView("Checking speech language…")
         case .unsupported: Text("This language is unavailable for on-device dictation.").foregroundStyle(KuroDesign.warningTint)
-        case .installed: Label("Ready for offline dictation", systemImage: "checkmark.circle").foregroundStyle(KuroDesign.successTint)
+        case .installed: Label(Self.readyText, systemImage: "checkmark.circle").foregroundStyle(KuroDesign.successTint)
         case .notInstalled: Button("Download", action: startDownload)
         case .downloading(let progress):
             if downloadTask == nil {

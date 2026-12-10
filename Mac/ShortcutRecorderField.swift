@@ -2,6 +2,14 @@ import AppKit
 import Carbon
 import SwiftUI
 
+/// Speaks a status change to VoiceOver, never while the microphone is capturing.
+@MainActor
+func announceForVoiceOver(_ message: String, priority: NSAccessibilityPriorityLevel = .high) {
+    guard !MacAudioCapture.isAnyCaptureActive, NSWorkspace.shared.isVoiceOverEnabled, let app = NSApp else { return }
+    NSAccessibility.post(element: app, notification: .announcementRequested,
+                         userInfo: [.announcement: message, .priority: priority.rawValue])
+}
+
 @MainActor @Observable
 private final class ShortcutRecorderModel {
     static let prompt = "Press a shortcut or Esc to cancel."
@@ -38,7 +46,7 @@ private final class ShortcutRecorderModel {
         }
         errorMessage = nil
         isRecording = true
-        announce(Self.prompt)
+        announceForVoiceOver(Self.prompt)
     }
 
     func stop() {
@@ -60,13 +68,13 @@ private final class ShortcutRecorderModel {
 
     func showError(_ message: String?) {
         errorMessage = message
-        if let message { announce(message) }
+        if let message { announceForVoiceOver(message) }
     }
 
-    private func announce(_ message: String) {
-        guard NSWorkspace.shared.isVoiceOverEnabled, let app = NSApp else { return }
-        NSAccessibility.post(element: app, notification: .announcementRequested,
-                             userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    func apply(_ shortcut: DictationShortcut, onChange: @MainActor (DictationShortcut) -> String?) {
+        let error = onChange(shortcut)
+        showError(error)
+        if error == nil { announceForVoiceOver("Shortcut set to \(shortcut.displayString)") }
     }
 
     private func handleKeyDown(_ event: NSEvent, onChange: @MainActor (DictationShortcut) -> String?) {
@@ -86,7 +94,7 @@ private final class ShortcutRecorderModel {
             return
         }
         stop()
-        showError(onChange(candidate))
+        apply(candidate, onChange: onChange)
     }
 
     isolated deinit { stop() }
@@ -126,11 +134,13 @@ struct ShortcutRecorderField: View {
                         recorder.start(onCaptureChange: onCaptureChange, onChange: onChange)
                     }
                 }
+                .accessibilityLabel(recorder.isRecording ? "Cancel shortcut capture" : "Record new shortcut")
 
                 Button("Reset") {
                     recorder.stop()
-                    recorder.showError(onChange(.defaultShortcut))
+                    recorder.apply(.defaultShortcut, onChange: onChange)
                 }
+                .accessibilityLabel("Reset shortcut to default")
                 .disabled(shortcut == .defaultShortcut && !recorder.isRecording && recorder.errorMessage == nil)
             }
 
