@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Carbon
 import Foundation
 
 @MainActor
