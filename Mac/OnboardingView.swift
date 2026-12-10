@@ -103,11 +103,13 @@ struct OnboardingView: View {
                     case .notDetermined:
                         Text("Allow microphone access to dictate.")
                         Button("Grant Access") { Task { await permissions.requestMicrophoneAccess() } }
+                            .accessibilityLabel("Grant Microphone access")
                     case .denied, .restricted:
                         Text(permissions.microphone == .denied ? "Access denied" : "Access restricted")
                         Button("Open System Settings") {
                             microphoneError = !permissions.openMicrophoneSettings()
                         }
+                        .accessibilityLabel("Open Microphone System Settings")
                         if microphoneError {
                             Text("Open System Settings and go to Privacy & Security > Microphone.")
                                 .foregroundStyle(KuroDesign.errorTint)
@@ -124,9 +126,11 @@ struct OnboardingView: View {
                         Text("Allow Accessibility access to insert dictated text into apps.")
                         HStack {
                             Button("Prompt for Access") { permissions.promptAccessibilityAccess() }
+                                .accessibilityLabel("Prompt for Accessibility access")
                             Button("Open System Settings") {
                                 accessibilityError = !permissions.openAccessibilitySettings()
                             }
+                            .accessibilityLabel("Open Accessibility System Settings")
                         }
                         if accessibilityError {
                             Text("Open System Settings and go to Privacy & Security > Accessibility.")

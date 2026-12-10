@@ -136,7 +136,7 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .onAppear { inputDevices = AudioInputDevices.availableDevices(); refreshLocales() }
-        .onDisappear { cancelLocaleTasks() }
+        .onDisappear { cancelLocaleRefresh() }
     }
 
     private func localeRow(_ info: SpeechLocaleInfo) -> some View {
@@ -152,15 +152,26 @@ struct SettingsView: View {
             }
             Spacer()
             if downloadingLocaleID == info.id {
-                ProgressView(value: downloadProgress, total: 1.0).frame(width: 90)
-                Text("\(Int((downloadProgress * 100).rounded()))%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                ProgressView(value: downloadProgress, total: 1.0)
+                    .frame(width: 90)
+                    .accessibilityLabel("Downloading \(info.displayName)")
+                Text("\(Int((downloadProgress * 100).rounded()))%")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
                 Button("Cancel") { cancelLocaleDownload() }
+                    .accessibilityLabel("Cancel \(info.displayName) download")
             } else {
-                if !isActive { Button("Use") { settings.localeIdentifier = info.id; activeCanonicalLocaleID = info.id } }
+                if !isActive {
+                    Button("Use") { settings.localeIdentifier = info.id; activeCanonicalLocaleID = info.id }
+                        .accessibilityLabel("Use \(info.displayName)")
+                }
                 if info.isInstalled && !isActive {
                     Button("Release") { startLocaleRelease(for: info) }
+                        .accessibilityLabel("Release \(info.displayName)")
                 } else if !info.isInstalled {
                     Button("Download") { startLocaleDownload(for: info) }
+                        .accessibilityLabel("Download \(info.displayName)")
                 }
             }
         }
@@ -187,15 +198,22 @@ struct SettingsView: View {
                 Toggle("Restore clipboard after paste", isOn: $s.restoreClipboardAfterPaste)
                 HStack {
                     Slider(value: delayDouble, in: Double(delayRange.lowerBound)...Double(delayRange.upperBound), step: 50) { Text("Restore Delay") }
-                    Stepper("\(settings.clipboardRestoreDelayMs) ms", value: $s.clipboardRestoreDelayMs, in: delayRange, step: 50).fixedSize()
+                        .accessibilityLabel("Restore delay")
+                        .accessibilityValue("\(settings.clipboardRestoreDelayMs) milliseconds")
+                    Stepper("\(settings.clipboardRestoreDelayMs) ms", value: $s.clipboardRestoreDelayMs, in: delayRange, step: 50)
+                        .fixedSize()
+                        .accessibilityLabel("Restore delay")
+                        .accessibilityValue("\(settings.clipboardRestoreDelayMs) milliseconds")
                 }.disabled(!settings.restoreClipboardAfterPaste)
                 LabeledContent("Clipboard Access") {
                     HStack(spacing: 8) {
                         statusPill(clipboardState.text, color: clipboardState.color)
                         if permissions.clipboardRestore == .askOrDefault {
                             Button("Request Access") { permissions.requestClipboardRestoreAccess() }
+                                .accessibilityLabel("Request Clipboard access")
                         } else if permissions.clipboardRestore == .denied {
                             Button("Open Privacy Settings") { openSettings(permissions.openPrivacySettings()) }
+                                .accessibilityLabel("Open Clipboard Privacy Settings")
                         }
                     }
                 }
@@ -217,7 +235,8 @@ struct SettingsView: View {
     }
 
     private func historyEntryRow(_ entry: DictationHistoryEntry) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let summary = historyEntrySummary(entry)
+        return VStack(alignment: .leading, spacing: 4) {
             Text(entry.text).lineLimit(3)
             HStack(spacing: 8) {
                 Text(entry.timestamp.formatted(date: .abbreviated, time: .shortened))
@@ -226,7 +245,9 @@ struct SettingsView: View {
                 Text(entry.outcomeLabel)
                 Spacer()
                 Button("Copy") { onCopyHistory(entry.text) }
+                    .accessibilityLabel("Copy dictation \(summary)")
                 Button("Delete", role: .destructive) { history.remove(id: entry.id) }
+                    .accessibilityLabel("Delete dictation \(summary)")
             }
             .font(.caption).foregroundStyle(.secondary)
         }
@@ -247,15 +268,27 @@ struct SettingsView: View {
                 permissionRow("Microphone", state: micState) {
                     if permissions.microphone == .notDetermined {
                         Button("Request") { Task { _ = await permissions.requestMicrophoneAccess() } }
-                    } else { Button("Open Settings") { openSettings(permissions.openMicrophoneSettings()) } }
+                            .accessibilityLabel("Request Microphone access")
+                    } else {
+                        Button("Open Settings") { openSettings(permissions.openMicrophoneSettings()) }
+                            .accessibilityLabel("Open Microphone Settings")
+                    }
                 }
                 permissionRow("Accessibility", state: (permissions.accessibilityGranted ? "Granted" : "Not Granted", permissions.accessibilityGranted ? KuroDesign.successTint : KuroDesign.warningTint)) {
-                    if !permissions.accessibilityGranted { Button("Request") { permissions.promptAccessibilityAccess() } }
+                    if !permissions.accessibilityGranted {
+                        Button("Request") { permissions.promptAccessibilityAccess() }
+                            .accessibilityLabel("Request Accessibility access")
+                    }
                     Button("Open Settings") { openSettings(permissions.openAccessibilitySettings()) }
+                        .accessibilityLabel("Open Accessibility Settings")
                 }
                 permissionRow("Clipboard Restore", state: clipboardState) {
-                    if permissions.clipboardRestore == .askOrDefault { Button("Request Access") { permissions.requestClipboardRestoreAccess() } }
+                    if permissions.clipboardRestore == .askOrDefault {
+                        Button("Request Access") { permissions.requestClipboardRestoreAccess() }
+                            .accessibilityLabel("Request Clipboard access")
+                    }
                     Button("Open Settings") { openSettings(permissions.openPrivacySettings()) }
+                        .accessibilityLabel("Open Clipboard Settings")
                 }
                 if let permissionsError { Text(permissionsError).font(.caption).foregroundStyle(KuroDesign.errorTint) }
             }
@@ -296,6 +329,14 @@ struct SettingsView: View {
         case .askOrDefault: ("Ask or Default", KuroDesign.warningTint)
         case .denied: ("Denied", KuroDesign.errorTint)
         }
+    }
+
+    private func historyEntrySummary(_ entry: DictationHistoryEntry) -> String {
+        let collapsed = entry.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if collapsed.isEmpty {
+            return entry.timestamp.formatted(date: .abbreviated, time: .shortened)
+        }
+        return collapsed.count > 40 ? "\(collapsed.prefix(40))…" : collapsed
     }
 
     private func openSettings(_ opened: Bool) { permissionsError = opened ? nil : "Could not open System Settings." }
@@ -363,7 +404,11 @@ struct SettingsView: View {
         downloadTask?.cancel(); downloadTask = nil; downloadToken = nil; downloadingLocaleID = nil; downloadProgress = 0
     }
 
+    private func cancelLocaleRefresh() {
+        localeTask?.cancel(); localeTask = nil; localeLoadToken = UUID()
+    }
+
     private func cancelLocaleTasks() {
-        localeTask?.cancel(); localeTask = nil; localeLoadToken = UUID(); cancelLocaleDownload()
+        cancelLocaleRefresh(); cancelLocaleDownload()
     }
 }
