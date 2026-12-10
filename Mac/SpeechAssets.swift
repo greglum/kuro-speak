@@ -18,14 +18,16 @@ enum SpeechAssets {
     @MainActor private static var lastChange: Task<Void, Never>?
 
     /// Runs reservation changes one at a time, so a release never interleaves with another caller's reserve.
-    @MainActor private static func serialized<T: Sendable>(_ change: @escaping @MainActor @Sendable () async throws -> T) async throws -> T {
+    @MainActor private static func serialized<T: Sendable>(
+        cancellable: Bool = false, _ change: @escaping @MainActor @Sendable () async throws -> T) async throws -> T {
         let previous = lastChange
         let task = Task { @MainActor in
             await previous?.value
             return try await change()
         }
         lastChange = Task { _ = try? await task.value }
-        // A caller cancelled while queued must not go on to evict or reserve.
+        // A caller cancelled while queued must not go on to evict or reserve. Cleanup always runs to the end.
+        guard cancellable else { return try await task.value }
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 
@@ -84,7 +86,7 @@ enum SpeechAssets {
         }
         try Task.checkCancellation()
         let id = resolved.identifier
-        try await serialized {
+        try await serialized(cancellable: true) {
             try Task.checkCancellation()
             let reserved = await AssetInventory.reservedLocales
             if !reserved.contains(resolved), reserved.count >= AssetInventory.maximumReservedLocales {
