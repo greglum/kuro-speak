@@ -40,6 +40,7 @@ struct SettingsView: View {
     @State private var launchAtLoginError: String?
     @State private var inputDevices: [AudioInputDevice] = []
     @State private var locales: [SpeechLocaleInfo] = []
+    @State private var localesLoaded = false
     @State private var activeCanonicalLocaleID: String?
     @State private var localeTask: Task<Void, Never>?
     @State private var localeLoadToken = UUID()
@@ -155,7 +156,8 @@ struct SettingsView: View {
             Section("Dictation Language") {
                 if let localeError { Text(localeError).font(.caption).foregroundStyle(KuroDesign.errorTint) }
                 if locales.isEmpty {
-                    Text("Loading supported on-device languages…").foregroundStyle(.secondary)
+                    Text(localesLoaded ? "On-device dictation is unavailable on this Mac." : "Loading supported on-device languages…")
+                        .foregroundStyle(.secondary)
                 } else {
                     ForEach(locales) { localeRow($0) }
                 }
@@ -347,6 +349,7 @@ struct SettingsView: View {
         let (list, resolved) = await (fetched, canonical)
         guard !Task.isCancelled, localeLoadToken == token else { return }
         locales = list
+        localesLoaded = true
         if settings.localeIdentifier == requestedLocale {
             activeCanonicalLocaleID = resolved?.identifier
         }
