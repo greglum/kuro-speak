@@ -155,7 +155,7 @@ enum TranscriptPolish {
     private static func endsSentence(_ source: String, at index: String.Index) -> Bool {
         guard index < source.endIndex, source[index].isWhitespace, ".!?".contains(source[source.index(before: index)]) else { return false }
         let tail = source[..<index].suffix(4).lowercased()
-        return !["e.g.", "i.e.", "a.m.", "p.m.", " vs.", "vs."].contains(tail)
+        return !["e.g.", "i.e.", " vs.", "vs."].contains(tail)
     }
 
     private static func skipFillerSeparator(

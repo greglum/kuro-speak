@@ -407,7 +407,7 @@ final class MacDictation {
         hud.retryAvailable = result.allowsRetry
         hud.update(.recovery(status: status, preview: result.text))
         after(.pending, .seconds(45)) { d in
-            let expired = "Transcript closed after 45 seconds. It stays in Recent Dictations."
+            let expired = "Transcript closed after 45 seconds."
             d.clearPending(status: expired)
             d.hud.hide()
             d.announce(expired)
