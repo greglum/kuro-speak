@@ -432,7 +432,8 @@ struct FixtureFailure: LocalizedError {
         )
         try require(
             !failedRecoveryCopy.clearPending
-                && failedRecoveryCopy.hudPhase == .recovery(status: failedRecoveryCopy.announcement, preview: "Draft"),
+                && failedRecoveryCopy.hudPhase == .recovery(status: "Could not copy the transcript.", preview: "Draft")
+                && failedRecoveryCopy.announcement == "Could not copy the transcript.",
             "Failed recovery copy must keep recovery HUD visible"
         )
         let historyDuringRecovery = MacDictation.resolveExplicitCopy(
