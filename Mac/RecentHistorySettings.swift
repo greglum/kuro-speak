@@ -17,6 +17,7 @@ struct RecentHistorySettings: View {
             } else {
                 ForEach(filteredHistory) { historyEntryRow($0) }
             }
+            Text("Keeps the \(history.maxEntries) most recent dictations.").font(.caption).foregroundStyle(.secondary)
         }
     }
 
