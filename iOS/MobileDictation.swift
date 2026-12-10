@@ -144,13 +144,11 @@ final class MobileDictation {
         let partial = self.message == KeyboardSession.partialMessage
         if retained != nil && (wasRecovery || wasDelivering || partial) {
             let warning = partial ? KeyboardSession.partialMessage : "Insertion wasn’t confirmed. Check the draft before copying the transcript."
-            endMessage = endMessage.map { "\($0) \(warning)" } ?? warning
-        } else if endMessage == nil {
-            if keptTranscription {
-                endMessage = "Session ended. Finishing transcription below."
-            } else if retained != nil {
-                endMessage = "Session ended. Copy or discard the transcript below."
-            }
+            endMessage = "\(endMessage ?? "Session ended.") \(warning)"
+        } else if endMessage == nil, wasActive {
+            // Every ended session says so, or the screen can change with nothing shown or spoken.
+            endMessage = keptTranscription ? "Session ended. Finishing transcription below."
+                : retained != nil ? "Session ended. Copy or discard the transcript below." : "Session ended."
         }
         delivery = nil
         deliveryText = nil
