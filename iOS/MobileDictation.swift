@@ -336,7 +336,7 @@ final class MobileDictation {
     func discard() {
         guard transcript != nil else { return }
         let publish = isActive && (phase == .result || phase == .recovery)
-        clearResult()
+        clearResult(message: "Transcript discarded.")
         if publish { _ = publishStatus() }
     }
 
