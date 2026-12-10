@@ -49,7 +49,7 @@ enum TranscriptPolish {
         }.sorted { $0.trigger.count > $1.trigger.count }
         guard !rules.isEmpty || options.removeFillers || options.capitalizeSentences else { return source }
 
-        // Backtick runs, email addresses, links, paths, and technical tokens are indivisible.
+        // Backtick runs, email addresses, links, paths, mentions, hashtags, and technical tokens are indivisible.
         // Dotted names may contain hyphens (docker-compose.yml) unless they start with a digit, so 3.5-4.5 stays two numbers.
         // A digit-led hyphenated name still counts when it has a letter before the dot and ends in a lowercase label
         // (7-eleven.com), so 10-20.Then and 7-eleven.Then stay open to rules.
@@ -62,6 +62,7 @@ enum TranscriptPolish {
             | (?!\d)\w+(?:-\w+)*(?:\.\w+(?:-\w+)*)+
             | \w+(?:\.\w+)+
             | \.\w+
+            | [@\#](?=[^\W\d])\w+(?:[-'’]\w+)*
             | --?\w[\w-]*(?:=[^\s\x60<>"“”]*[^\s\x60<>"“”'’.,!?;:)\]}])?
             | (?<word>\w+(?:[-'’]\w+)*)
             /#)

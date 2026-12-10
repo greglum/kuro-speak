@@ -184,7 +184,9 @@ final class MacDictation {
         switch phase {
         case .idle:
             guard canStart else {
-                status = "Copy or dismiss the previous transcript in the menu."
+                // Keep the unconfirmed warning, or the user may paste a second copy.
+                let warning = pendingDelivery.flatMap { $0.outcome == .unconfirmed ? $0.message : nil }
+                status = warning ?? "Copy or dismiss the previous transcript in the menu."
                 beepIfShortcut(source)
                 return
             }
@@ -434,8 +436,6 @@ final class MacDictation {
         after(.fail, .seconds(10)) { $0.clearFailure() }
     }
     private func announce(_ message: String) {
-        guard !session.isCaptureActive, !isRecording, NSWorkspace.shared.isVoiceOverEnabled, let app = NSApp else { return }
-        NSAccessibility.post(element: app, notification: .announcementRequested,
-                           userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        if !session.isCaptureActive, !isRecording { announceForVoiceOver(message) }
     }
 }
