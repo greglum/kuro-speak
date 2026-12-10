@@ -23,6 +23,7 @@ struct OnboardingView: View {
 
     private static let microphoneFallback = "Open System Settings and go to Privacy & Security > Microphone."
     private static let accessibilityFallback = "Open System Settings and go to Privacy & Security > Accessibility."
+    private static let clipboardFallback = "Open System Settings and go to Privacy & Security."
     private static let readyText = "Ready for offline dictation"
 
     private enum Step: Int {
@@ -93,6 +94,7 @@ struct OnboardingView: View {
         .onChange(of: step) { announceForVoiceOver("Step \(step.rawValue) of 3, \(step.title)") }
         .onChange(of: microphoneError) { if microphoneError { announceForVoiceOver(Self.microphoneFallback) } }
         .onChange(of: accessibilityError) { if accessibilityError { announceForVoiceOver(Self.accessibilityFallback) } }
+        .onChange(of: clipboardError) { if clipboardError { announceForVoiceOver(Self.clipboardFallback) } }
         .onChange(of: downloadError) { if let downloadError { announceForVoiceOver(downloadError) } }
         // Medium priority, so a status check on arrival does not cut off the step title.
         .onChange(of: assetState) { if assetState == .installed { announceForVoiceOver(Self.readyText, priority: .medium) } }
@@ -217,7 +219,7 @@ struct OnboardingView: View {
                             Button("Open System Settings") { clipboardError = !permissions.openPrivacySettings() }
                                 .accessibilityLabel("Open Clipboard System Settings")
                             if clipboardError {
-                                Text("Open System Settings and go to Privacy & Security.").foregroundStyle(KuroDesign.errorTint)
+                                Text(Self.clipboardFallback).foregroundStyle(KuroDesign.errorTint)
                             }
                         }
                     }
