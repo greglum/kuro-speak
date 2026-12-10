@@ -16,7 +16,7 @@ struct DictionaryRulesSettings: View {
                     systemImage: TranscriptRewriter.isAvailable ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
                 )
                 .font(.caption).foregroundStyle(TranscriptRewriter.isAvailable ? KuroDesign.successTint : KuroDesign.warningTint)
-                Text("Zero-cloud: runs strictly on-device. Adjusts only punctuation and capitalization while preserving every word, number, path, and identifier.")
+                Text("Zero-cloud: runs strictly on-device. Adjusts only punctuation and capitalization while preserving every word, number, path, and identifier. Skipped when dictating into a terminal.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Custom Vocabulary & Snippets") {
