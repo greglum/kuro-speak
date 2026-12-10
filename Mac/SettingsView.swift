@@ -359,7 +359,6 @@ struct SettingsView: View {
         let token = UUID()
         localeLoadToken = token
         localeTask = Task {
-            guard !Task.isCancelled, localeLoadToken == token else { return }
             await SpeechAssets.releaseReservation(for: info.locale)
             guard !Task.isCancelled, localeLoadToken == token else { return }
             await loadLocales(token: token)
