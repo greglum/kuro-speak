@@ -7,9 +7,14 @@ from xml.parsers.expat import ExpatError
 
 # The privacy gate scans these folders; app code must come only from them, as Swift.
 SCANNED_DIRS = ("Shared", "Mac", "iOS", "Keyboard")
-NATIVE_SUFFIXES = {".m", ".mm", ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".s"}
+SCANNED_DIR_SUFFIXES = {".swift"}  # every file kind allowed in SCANNED_DIRS; the gate scans only Swift
+SCANNED_DIR_IGNORED_NAMES = {".DS_Store"}
 TOP_LEVEL_KEYS = {"name", "options", "settings", "packages", "targets", "schemes"}
+# Target keys that add build steps or unscanned build settings.
+FORBIDDEN_TARGET_KEYS = {"configFiles", "preBuildScripts", "postCompileScripts", "postBuildScripts"}
 SHELFWAKE_URL = "https://github.com/greglum/shelfwake.git"
+PACKAGE_KEYS = {"url", "from"}
+DEPENDENCY_KEYS = {"package", "target", "embed"}
 
 
 def check(group, fail):
@@ -192,42 +197,41 @@ end
             fail(yaml_path, line, f"{key} must be a literal relative path without variables, found {value!r}")
         return path
 
-    for cfg_key in (
-        "configFiles",
-        "targets/PromptDictationMac/configFiles",
-        "targets/PromptDictationMobile/configFiles",
-        "targets/PromptDictationKeyboard/configFiles",
-    ):
-        val, line = project_value(cfg_key)
-        if val is not None:
-            fail(yaml_path, line, f"{cfg_key} is not allowed")
-
+    if not isinstance(project, dict):
+        fail(yaml_path, 1, "project.yml must be a mapping")
     for key in project:
         if key not in TOP_LEVEL_KEYS:
-            fail(yaml_path, project_value(key)[1], f"top-level key {key!r} is not allowed")
+            fail(yaml_path, project_value(key)[1], f"top-level key {key!r} is not allowed; allowed keys are {sorted(TOP_LEVEL_KEYS)} (TOP_LEVEL_KEYS in scripts/check_project_config.py)")
     packages, line = project_value("packages")
+    shelfwake = packages.get("Shelfwake") if isinstance(packages, dict) else None
     if packages is not None and (
-        not isinstance(packages, dict) or set(packages) != {"Shelfwake"}
-        or not isinstance(packages["Shelfwake"], dict) or packages["Shelfwake"].get("url") != SHELFWAKE_URL
+        not isinstance(packages, dict) or not set(packages) <= {"Shelfwake"}
+        or ("Shelfwake" in packages and (
+            not isinstance(shelfwake, dict) or shelfwake.get("url") != SHELFWAKE_URL or not set(shelfwake) <= PACKAGE_KEYS))
     ):
-        fail(yaml_path, line, f"packages must contain only Shelfwake from {SHELFWAKE_URL}")
+        fail(yaml_path, line, f"packages must contain only Shelfwake from {SHELFWAKE_URL} with keys {sorted(PACKAGE_KEYS)} (PACKAGE_KEYS in scripts/check_project_config.py)")
     targets, line = project_value("targets")
     if not isinstance(targets, dict):
         fail(yaml_path, line, "targets must be a mapping")
     for name, target in targets.items():
+        if not isinstance(target, dict):
+            fail(yaml_path, project_value(f"targets/{name}")[1], f"targets/{name} must be a mapping")
+        for key in sorted(FORBIDDEN_TARGET_KEYS & set(target)):
+            fail(yaml_path, project_value(f"targets/{name}/{key}")[1], f"targets/{name}/{key} is not allowed: it adds unscanned build steps or settings")
         sources, line = project_value(f"targets/{name}/sources")
         for source in sources if isinstance(sources, list) else [sources]:
             path = Path(source) if type(source) is str else None
-            if path is None or "$" in source or path.is_absolute() or ".." in path.parts or path.as_posix() != source or path.parts[0] not in SCANNED_DIRS:
+            if path is None or "$" in source or path.is_absolute() or ".." in path.parts or path.as_posix() != source or not path.parts or path.parts[0] not in SCANNED_DIRS:
                 fail(yaml_path, line, f"targets/{name}/sources entry {source!r} must be a plain path under {', '.join(SCANNED_DIRS)}")
         deps, line = project_value(f"targets/{name}/dependencies")
-        for dep in deps or []:
-            if not isinstance(dep, dict) or not (dep.get("package") == "Shelfwake" or dep.get("target") in targets) or {"package", "target"} <= set(dep):
-                fail(yaml_path, line, f"targets/{name}/dependencies entry {dep!r} must be package Shelfwake or a project target")
+        for dep in deps if isinstance(deps, list) else [] if deps is None else [deps]:
+            if (not isinstance(dep, dict) or not set(dep) <= DEPENDENCY_KEYS or {"package", "target"} <= set(dep)
+                    or not (dep.get("package") == "Shelfwake" or dep.get("target") in targets)):
+                fail(yaml_path, line, f"targets/{name}/dependencies entry {dep!r} must be package Shelfwake or a project target, with keys {sorted(DEPENDENCY_KEYS)} (DEPENDENCY_KEYS in scripts/check_project_config.py)")
     for rel_dir in SCANNED_DIRS:
         for path in sorted(Path(rel_dir).rglob("*")):
-            if path.suffix.lower() in NATIVE_SUFFIXES:
-                fail(path, 1, "non-Swift source is not scanned by the privacy gate; write it in Swift")
+            if path.is_file() and path.suffix not in SCANNED_DIR_SUFFIXES and path.name not in SCANNED_DIR_IGNORED_NAMES:
+                fail(path, 1, f"non-Swift source is not scanned by the privacy gate; {rel_dir}/ may hold only {sorted(SCANNED_DIR_SUFFIXES)} files (SCANNED_DIR_SUFFIXES in scripts/check_project_config.py)")
 
     pbxproj_path = Path("PromptDictation.xcodeproj/project.pbxproj")
     require_generated = pbxproj_path.is_file()

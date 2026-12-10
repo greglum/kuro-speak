@@ -195,16 +195,28 @@ CASES = [
     ("bad_n_import_kind_network", "import `Network`", {POLISH: "@preconcurrency import struct Network.NWEndpoint\n"}, {}),
     ("bad_n_remote_contents_of", "remote URL", {POLISH: 'let d = try? Data(contentsOf: URL(string: "https://example.com/x")!)\n'}, {}),
     ("bad_n_http_url_literal", "remote URL", {POLISH: 'let u = URL(string: "http://example.com")\n'}, {}),
+    *[(f"bad_n_remote_{name}", "remote URL", {POLISH: f"let u = URL(string: {lit})\n"}, {}) for name, lit in (
+        ("multiline", '"""\nhttps://example.com/x\n"""'), ("raw_multiline", '#"""\nhttps://example.com/x\n"""#'),
+        ("parenthesized", '("https://example.com/x")'))],
     ("valid_n_local_urls", None, {POLISH: (
         'let u = URL(string: "x-apple.systempreferences:com.apple.preference.security")\n'
-        'let d = try? Data(contentsOf: URL(fileURLWithPath: "/tmp/x"))\n')}, {}),
+        'let d = try? Data(contentsOf: URL(fileURLWithPath: "/tmp/x"))\n'
+        'let s = NSAttributedString(string: "https://example.com")\n')}, {}),
     # Class 2: pasteboard spellings that dodge receiver tracking.
     ("bad_o_mac_optional_set_string", "prepareForNewContents", {MAC_CLIP: mac_func('    _ = pb?.setString("x", forType: .string)\n', "_ pb: NSPasteboard?")}, {}),
     ("bad_o_mac_optional_clear_contents", "clearContents", {MAC_CLIP: mac_func("    _ = pb?.clearContents()\n", "_ pb: NSPasteboard?")}, {}),
     ("bad_o_mac_paren_set_string", "prepareForNewContents", {MAC_CLIP: mac_func('    _ = (NSPasteboard.general).setString("x", forType: .string)\n', "")}, {}),
-    ("valid_o_for_label_not_loop_header", None, {MAC_CLIP: mac_func(
-        "    _ = pasteboard.prepareForNewContents(with: .currentHostOnly)\n    wait(for: 1)\n"
+    ("valid_o_nested_func_keeps_prepare", None, {MAC_CLIP: mac_func(
+        "    _ = pasteboard.prepareForNewContents(with: .currentHostOnly)\n    func helper() {}\n"
         '    if true { _ = pasteboard.setString("x", forType: .string) }\n    [1].forEach { n in _ = n }\n')}, {}),
+    ("valid_o_if_let_keeps_outer_prepare", None, {MAC_CLIP: mac_func(
+        "    _ = pasteboard.prepareForNewContents(with: .currentHostOnly)\n"
+        '    if let pasteboard = Optional(pasteboard) { _ = pasteboard }\n    _ = pasteboard.setString("x", forType: .string)\n')}, {}),
+    ("bad_o_mac_unapplied_set_string", "prepareForNewContents", {MAC_CLIP: mac_func(
+        '    let put = NSPasteboard.general.setString\n    _ = put("x", .string)\n', "")}, {}),
+    ("bad_o_mac_write_file_contents", "prepareForNewContents", {MAC_CLIP: mac_func('    _ = pasteboard.writeFileContents("/tmp/x")\n')}, {}),
+    ("valid_o_set_string_without_nspasteboard", None, {MAC_REW: (
+        'struct Cache { func setString(_ s: String) {} }\nfunc use(_ c: Cache) { c.setString("ok") }\n')}, {}),
     ("bad_o_mac_helper_set_string", "prepareForNewContents", {MAC_CLIP: (
         "import AppKit\nfunc board() -> NSPasteboard { .general }\n"
         'func write() { _ = board().setString("x", forType: .string) }\n')}, {}),
@@ -213,19 +225,41 @@ CASES = [
     ("bad_o_ios_items_append", "localOnly", {IOS: ios_copy('UIPasteboard.general.items.append(["public.utf8-plain-text": text])')}, {}),
     # Class 3: a `/` operator argument must not open a regex that hides code.
     ("bad_p_operator_slash_hides_urlsession", "URLSession", {POLISH: "let xs = [1.0]\nfunc f() { _ = xs.reduce(1.0, /); _ = URLSession.shared } // x\n"}, {}),
+    ("bad_p_postfix_bang_slash_hides_urlsession", "URLSession", {POLISH: "let a: Int? = 10; _ = a!/2; _ = URLSession.shared // comment\n"}, {}),
     # Class 4: code outside the scanned folders.
     ("bad_q_unknown_source_dir", "sources", yml("sources: [Mac]", "sources: [Mac, Vendor]"), {}),
     ("bad_q_extra_package", "packages", yml("targets:\n", SHELFWAKE + "  Extra:\n    url: https://example.com/extra.git\n    from: 1.0.0\ntargets:\n"), {}),
     ("valid_q_shelfwake_package", None, yml("targets:\n", SHELFWAKE + "targets:\n"), {}),
-    *[(f"bad_q_native_source{ext}", "non-Swift source", {f"Mac/Native{ext}": "int x;\n"}, {}) for ext in (".m", ".mm", ".c", ".cpp")],
+    ("valid_q_empty_packages", None, yml("targets:\n", "packages: {}\ntargets:\n"), {}),
+    ("bad_q_shelfwake_local_path", "PACKAGE_KEYS", yml("targets:\n", SHELFWAKE + "    path: ../shelfwake\ntargets:\n"), {}),
+    ("bad_q_top_level_include", "TOP_LEVEL_KEYS", yml("targets:\n", "include: [extra.yml]\ntargets:\n"), {}),
+    ("bad_q_dependency_framework", "dependencies", yml("    sources: [Mac]\n", "    sources: [Mac]\n    dependencies: [{framework: Evil.framework}]\n"), {}),
+    ("bad_q_dependency_extra_key", "DEPENDENCY_KEYS", yml(
+        "    sources: [Mac]\n", "    sources: [Mac]\n    dependencies: [{package: Shelfwake, framework: Evil.framework}]\n"), {}),
+    ("bad_q_source_dot", "must be a plain path", yml("sources: [Mac]", 'sources: ["."]'), {}),
+    ("bad_q_mac_post_compile_script", "postCompileScripts", yml("    sources: [Mac]\n", "    sources: [Mac]\n    postCompileScripts: [{script: make}]\n"), {}),
+    ("bad_q_fourth_target_pre_build_script", "preBuildScripts", yml("  PromptDictationMobile:\n", (
+        "  Extra:\n    type: tool\n    platform: macOS\n    sources: [Mac]\n    preBuildScripts: [{script: make}]\n"
+        "  PromptDictationMobile:\n")), {}),
+    *[(f"bad_q_native_source_{name}", "non-Swift source", {f"Mac/{name}": "int x;\n"}, {})
+      for name in ("Native.m", "Native.mm", "Native.c", "Native.cpp", "Evil.hh", "Evil.metal", "module.modulemap")],
     # Class 5: every writing function in InsertionTarget needs its own transient marker.
     ("bad_r_second_writer_without_transient", "TransientType", {MAC_INS: BASELINE_FILES[MAC_INS] + mac_func(
         '    _ = pasteboard.prepareForNewContents(with: .currentHostOnly)\n    _ = pasteboard.setString("x", forType: .string)\n')}, {}),
+    ("bad_r_protocol_method_then_unmarked_property", "TransientType", {MAC_INS: BASELINE_FILES[MAC_INS] + (
+        "protocol P { func a() }\nstruct S {\n    let pb: NSPasteboard\n"
+        '    var w1: Bool { _ = pb.prepareForNewContents(with: .currentHostOnly); _ = pb.setString("x", forType: .string)\n'
+        '        _ = pb.setData(Data(), forType: .init("org.nspasteboard.TransientType")); return true }\n'
+        '    var w2: Bool { _ = pb.prepareForNewContents(with: .currentHostOnly); _ = pb.setString("y", forType: .string); return true }\n}\n')}, {}),
     # Class 6: Markdown allow-list ignores case and alternate extensions.
-    *[(f"bad_s_untracked_{name}", "allow-list", {}, {name: "# Unlisted\n"}) for name in ("EXTRA.MD", "notes.markdown")],
+    *[(f"bad_s_untracked_{name}", "allow-list", {}, {name: "# Unlisted\n"}) for name in ("EXTRA.MD", "notes.markdown", "a.mdwn", "b.mdtxt")],
     # Class 7: a generated project must pass the pbxproj path checks.
     ("bad_t_pbxproj_project_dir", "projectDirPath", {"PromptDictation.xcodeproj/project.pbxproj": BAD_PBXPROJ}, {}),
 ]
+
+
+# Output a passing row must print.
+PASS_NOTES = {"baseline_valid": "skipped generated project"}
 
 
 def main():
@@ -235,6 +269,8 @@ def main():
         combined = f"{result.stdout}\n{result.stderr}".strip()
         if needle is None and result.returncode != 0:
             failures.append(f"{name}: expected pass, got rc={result.returncode}: {combined}")
+        elif needle is None and PASS_NOTES.get(name, "") not in combined:
+            failures.append(f"{name}: expected {PASS_NOTES[name]!r} in output, got: {combined}")
         elif needle is not None and result.returncode == 0:
             failures.append(f"{name}: expected failure containing {needle!r}, but gate passed")
         elif needle is not None and needle not in combined:

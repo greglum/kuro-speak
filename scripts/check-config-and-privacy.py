@@ -151,7 +151,9 @@ def _scan_swift_into(source, start, offsets, tokens, stop_on_rparen=False):
         if source[i] == '"':
             i = _scan_string(source, i, 0, offsets, tokens)
             continue
-        if source[i] == "/" and (not tokens or tokens[-1] in REGEX_PREFIX_TOKENS):
+        # A postfix `!` (force unwrap, as in `a!/2`) is followed by division, not a regex.
+        postfix_bang = tokens and tokens[-1] == "!" and offsets[-1] > 0 and (source[offsets[-1] - 1].isalnum() or source[offsets[-1] - 1] in "_)]}\"`")
+        if source[i] == "/" and (not tokens or tokens[-1] in REGEX_PREFIX_TOKENS) and not postfix_bang:
             end = _consume_bare_regex(source, i)
             if end is not None:
                 offsets.append(i)
@@ -291,92 +293,74 @@ def plain_receiver(tokens, member_idx):
 
 
 prepare = ["prepareForNewContents", "(", "with", ":", ".", "currentHostOnly", ")"]
-mac_writes = {"setString", "setData", "setPropertyList", "writeObjects", "declareTypes"}
+mac_writes = {"setString", "setData", "setPropertyList", "writeObjects", "declareTypes", "writeFileContents", "writeFileWrapper"}
 transient_type_args = {
     (".", "init", "(", '"org.nspasteboard.TransientType"', ")"),
     (".", "init", "(", "rawValue", ":", '"org.nspasteboard.TransientType"', ")"),
     ("NSPasteboard", ".", "PasteboardType", "(", '"org.nspasteboard.TransientType"', ")"),
     ("NSPasteboard", ".", "PasteboardType", "(", "rawValue", ":", '"org.nspasteboard.TransientType"', ")"),
 }
+transient_message = 'automatic Mac pasteboard writes must call setData(..., forType: .init("org.nspasteboard.TransientType")) on the prepared pasteboard'
 
-# Deny by default: every Mac write call needs a plain receiver prepared in an enclosing scope.
+# Deny by default in files that name NSPasteboard: each write (call or unapplied reference) needs a plain
+# receiver prepared in the same or an enclosing block. In InsertionTarget, each prepared receiver that is
+# written must be marked transient before the prepare's block closes. Known limits (deliberate evasion,
+# out of scope for a source scan): shadowing NSPasteboardItem with a typealias or function; a name declared
+# as NSPasteboardItem anywhere in a file exempts every same-named receiver there; prepare and write in
+# different `switch` cases, ternary arms, or under `#if false`; rebinding a prepared name (let/var/if let,
+# `for`, closure or tuple parameters, reassigning a var); the transient marker in a nested branch;
+# backtick-shadowed `true`; writes through a pasteboard in a file that never names NSPasteboard; and
+# remote URLs built from variables or `\u{}` escapes.
 insertion_path = Path("Mac/InsertionTarget.swift")
 for rel_dir in ("Mac", "Shared"):
     for path in sorted(Path(rel_dir).rglob("*.swift")):
         if not path.is_file():
             continue
         source, offsets, tokens = swift_tokens(path)
-        # binding_scopes maps each name bound in a block to True when it is a local NSPasteboardItem.
-        prepared_scopes, binding_scopes = [set()], [{}]
-        func_stack, pending_func, depth, pending_bind, for_header_end = [], None, 0, set(), -1
-        paren_depth = 0  # a function body is the first `{` outside its parameter list
-        writes, transient = [], set()
+        if "clearContents" in tokens:
+            fail(path, line_at(source, offsets, tokens.index("clearContents")), "NSPasteboard must use prepareForNewContents(with: .currentHostOnly) instead of clearContents()")
+        is_insertion = path == insertion_path
+        if "NSPasteboard" not in tokens:
+            if is_insertion:
+                fail(path, 1, transient_message)
+            continue
+        items = {
+            tokens[k + 1] for k in range(len(tokens) - 3) if tokens[k] in ("let", "var")
+            and (tokens[k + 2:k + 5] == ["=", "NSPasteboardItem", "("] or tokens[k + 2:k + 4] == [":", "NSPasteboardItem"])
+        }
+        scopes = [{}]  # per block: prepared receiver -> [prepare token index, marked transient, written]
+        marked_any = False
+
+        def check_marked(scope):
+            for prep_idx, marked, written in scope.values():
+                if is_insertion and written and not marked:
+                    fail(path, line_at(source, offsets, prep_idx), 'each prepareForNewContents in InsertionTarget needs setData(..., forType: .init("org.nspasteboard.TransientType")) on that pasteboard in the same block')
+
         for i, token in enumerate(tokens):
-            paren_depth += (token == "(") - (token == ")")
-            if token in ("func", "init", "deinit") and (i == 0 or tokens[i - 1] != "."):
-                prepared_scopes, binding_scopes = [set()], [{}]
-                pending_func, paren_depth = i, 0
-            elif token == "{":
-                depth += 1
-                if pending_func is not None and paren_depth == 0:
-                    func_stack.append((depth, pending_func))
-                    pending_func = None
-                prepared_scopes.append(set())
-                binding_scopes.append(dict.fromkeys(pending_bind, False))
-                pending_bind = set()
-            elif token == "}":
-                if func_stack and func_stack[-1][0] == depth:
-                    func_stack.pop()
-                depth -= 1
-                if len(prepared_scopes) > 1:
-                    prepared_scopes.pop()
-                    binding_scopes.pop()
-            elif token == "for" and tokens[i + 1:i + 2] != [":"]:  # a loop header, not a `for:` label
-                j = next((j for j in range(i + 1, len(tokens)) if tokens[j] in ("in", "{")), len(tokens))
-                if tokens[j:j + 1] == ["in"]:
-                    for_header_end = j
-                    pending_bind = {t for t in tokens[i + 1:j] if is_ident(t)}
-            elif token in ("let", "var") and i + 1 < len(tokens):
-                name = tokens[i + 1]
-                binding_scopes[-1][name] = tokens[i + 2:i + 5] == ["=", "NSPasteboardItem", "("] or tokens[i + 2:i + 4] == [":", "NSPasteboardItem"]
-                prepared_scopes[-1].discard(name)
-            elif is_ident(token) and tokens[i + 1:i + 2] == ["in"] and i > for_header_end:
-                binding_scopes[-1][token] = False
-                prepared_scopes[-1].discard(token)
-            elif token == "clearContents":
-                fail(path, line_at(source, offsets, i), "NSPasteboard must use prepareForNewContents(with: .currentHostOnly) instead of clearContents()")
+            if token == "{":
+                scopes.append({})
+            elif token == "}" and len(scopes) > 1:
+                check_marked(scopes.pop())
             elif tokens[i:i + len(prepare)] == prepare:
+                if recv := plain_receiver(tokens, i):
+                    scopes[-1][recv] = [i, False, False]
+            elif token in mac_writes and (i == 0 or tokens[i - 1] != "func"):
                 recv = plain_receiver(tokens, i)
-                if recv:
-                    prepared_scopes[-1].add(recv)
-            elif token in mac_writes and tokens[i + 1:i + 2] == ["("] and (i == 0 or tokens[i - 1] != "func"):
-                recv = plain_receiver(tokens, i)
-                kind = None
-                for p_scope, b_scope in zip(reversed(prepared_scopes), reversed(binding_scopes)):
-                    if recv in p_scope:
-                        kind = "prepared"
-                    elif recv in b_scope:
-                        kind = "item" if b_scope[recv] else "unprepared"
-                    if kind:
-                        break
-                if kind == "item":
+                if recv in items:
                     continue
-                if recv is None or kind != "prepared":
+                entry = next((s[recv] for s in reversed(scopes) if recv in s), None)
+                if entry is None:
                     fail(path, line_at(source, offsets, i), f"NSPasteboard {token} requires a plain receiver prepared with prepareForNewContents(with: .currentHostOnly)")
-                if path == insertion_path:
-                    func_id = func_stack[-1][1] if func_stack else None
-                    writes.append((func_id, recv, i))
-                    if token == "setData" and any(
-                        arg[:2] == ["forType", ":"] and tuple(arg[2:]) in transient_type_args
-                        for arg in split_top_level(call_args(tokens, i + 1))
-                    ):
-                        transient.add((func_id, recv))
-        if path == insertion_path:
-            if not transient:
-                fail(path, 1, 'automatic Mac pasteboard writes must call setData(..., forType: .init("org.nspasteboard.TransientType")) on the prepared pasteboard')
-            for func_id, recv, i in writes:
-                if func_id is None or (func_id, recv) not in transient:
-                    fail(path, line_at(source, offsets, i), 'each function that writes the pasteboard must also mark it with setData(..., forType: .init("org.nspasteboard.TransientType"))')
+                entry[2] = True
+                if token == "setData" and any(
+                    arg[:2] == ["forType", ":"] and tuple(arg[2:]) in transient_type_args
+                    for arg in split_top_level(call_args(tokens, i + 1))
+                ):
+                    entry[1] = marked_any = True
+        for scope in scopes:
+            check_marked(scope)
+        if is_insertion and not marked_any:
+            fail(path, 1, transient_message)
 
 # Deny by default: iOS code may name UIPasteboard only as UIPasteboard.general.setItems(...) or UIPasteboard.OptionsKey.
 for rel_dir in ("iOS", "Keyboard", "Shared"):
@@ -390,7 +374,7 @@ for rel_dir in ("iOS", "Keyboard", "Shared"):
             if tokens[i + 1:i + 3] == [".", "OptionsKey"]:
                 continue
             if tokens[i + 1:i + 6] != [".", "general", ".", "setItems", "("]:
-                fail(path, line_at(source, offsets, i), "UIPasteboard may only be used as UIPasteboard.general.setItems(..., options: [.localOnly: true]); other access can sync via Universal Clipboard")
+                fail(path, line_at(source, offsets, i), "UIPasteboard is allowed only as UIPasteboard.general.setItems(..., options: [.localOnly: true]); reads, other writes, and injected or stored pasteboards are rejected on purpose because they can sync via Universal Clipboard")
             if not has_literal_local_only_true(call_args(tokens, i + 5)):
                 fail(path, line_at(source, offsets, i), "UIPasteboard.setItems must explicitly pass options: [.localOnly: true]")
 
@@ -400,7 +384,7 @@ forbidden_net = {
 }
 forbidden_imports = {"Network", "WebKit", "CFNetwork", "FoundationNetworking"}
 import_kinds = {"typealias", "struct", "class", "enum", "protocol", "let", "var", "func"}
-remote_url_literal = re.compile(r'#*"{1,3}(https?|wss?)://', re.IGNORECASE)
+remote_url_literal = re.compile(r'#*"{1,3}\s*(https?|wss?)://', re.IGNORECASE)
 for rel_dir in check_project_config.SCANNED_DIRS:
     for path in sorted(Path(rel_dir).rglob("*.swift")):
         if not path.is_file():
@@ -413,8 +397,12 @@ for rel_dir in check_project_config.SCANNED_DIRS:
                 module = tokens[i + 2] if tokens[i + 1:i + 2] and tokens[i + 1] in import_kinds else "".join(tokens[i + 1:i + 2])
                 if module in forbidden_imports:
                     fail(path, line_at(source, offsets, i), f"offline-only app target must not import `{module}`")
-            if token == "string" and tokens[i + 1:i + 2] == [":"] and remote_url_literal.match("".join(tokens[i + 2:i + 3])):
-                fail(path, line_at(source, offsets, i), "offline-only app target must not build a remote URL from a string literal")
+            if token == "string" and tokens[i + 1:i + 2] == [":"] and i >= 2 and tokens[i - 1] == "(" and tokens[i - 2] in ("URL", "URLComponents"):
+                j = i + 2
+                while tokens[j:j + 1] == ["("]:
+                    j += 1
+                if remote_url_literal.match("".join(tokens[j:j + 1])):
+                    fail(path, line_at(source, offsets, i), "offline-only app target must not build a remote URL from a string literal")
         line_count = len(source.splitlines())
         if line_count > 450:
             fail(path, line_count, f"Swift source file has {line_count} lines (limit 450); split by independent behavior")
@@ -436,7 +424,7 @@ if not has_horizontal_249:
 if not contains_subseq(kb_tokens, ["UILayoutPriority", "(", "999", ")"]):
     fail(kb_path, 1, "DictationKeyboard must keep UILayoutPriority(999) for bottom-row Auto Layout")
 
-markdown_suffixes = {".md", ".markdown", ".mdown", ".mkd", ".mkdn", ".mdx"}
+markdown_suffixes = {".md", ".markdown", ".mdown", ".mkd", ".mkdn", ".mdx", ".mdwn", ".mdtxt"}
 git_files = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], capture_output=True)
 if git_files.returncode == 0:
     all_files = {Path(p) for p in git_files.stdout.decode("utf-8").split("\0") if p}
