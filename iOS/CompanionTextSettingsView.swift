@@ -2,11 +2,6 @@ import Shelfwake
 import SwiftUI
 
 struct CompanionTextSettingsView: View {
-    private enum RuleField: Hashable {
-        case trigger(UUID)
-        case replacement(UUID)
-    }
-
     @Bindable var preferences: CompanionTextPreferences
     @FocusState private var focusedField: RuleField?
 
@@ -50,7 +45,7 @@ struct CompanionTextSettingsView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 6) {
-                    TextField("Spoken trigger", text: binding(for: rule.id, keyPath: \.trigger, default: ""))
+                    TextField("Spoken trigger", text: $preferences.dictionaryRules.field(\.trigger, ofRule: rule.id, default: ""))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .focused($focusedField, equals: .trigger(rule.id))
@@ -71,13 +66,13 @@ struct CompanionTextSettingsView: View {
             }
             Toggle(
                 label.isEmpty ? "Enable rule" : "Enable \(label)",
-                isOn: binding(for: rule.id, keyPath: \.enabled, default: true)
+                isOn: $preferences.dictionaryRules.field(\.enabled, ofRule: rule.id, default: true)
             )
             .font(.subheadline)
-            Toggle("Multiline snippet", isOn: isSnippetBinding(for: rule.id))
+            Toggle("Multiline snippet", isOn: $preferences.dictionaryRules.snippet(ofRule: rule.id, focus: $focusedField))
                 .font(.subheadline)
                 .accessibilityLabel(label.isEmpty ? "Multiline snippet" : "Multiline snippet for \(label)")
-            Toggle("Case sensitive", isOn: binding(for: rule.id, keyPath: \.caseSensitive, default: false))
+            Toggle("Case sensitive", isOn: $preferences.dictionaryRules.field(\.caseSensitive, ofRule: rule.id, default: false))
                 .font(.subheadline)
                 .accessibilityLabel(label.isEmpty ? "Case sensitive" : "Case sensitive for \(label)")
         }
@@ -86,58 +81,13 @@ struct CompanionTextSettingsView: View {
 
     @ViewBuilder
     private func replacementField(for rule: TranscriptPolish.Rule) -> some View {
-        let rawBinding = binding(for: rule.id, keyPath: \.replacement, default: "")
-        let text = rule.isSnippet ? rawBinding : Binding(
-            get: { rawBinding.wrappedValue },
-            set: { rawBinding.wrappedValue = Self.singleLine($0) }
-        )
+        let text = $preferences.dictionaryRules.field(\.replacement, ofRule: rule.id, default: "")
         if rule.isSnippet {
             TextField("Replacement", text: text, axis: .vertical)
                 .lineLimit(2...5)
         } else {
-            TextField("Replacement", text: text)
+            TextField("Replacement", text: text.singleLine)
         }
-    }
-
-    private func isSnippetBinding(for id: UUID) -> Binding<Bool> {
-        Binding(
-            get: {
-                preferences.dictionaryRules.first { $0.id == id }?.isSnippet ?? false
-            },
-            set: { newValue in
-                guard let index = preferences.dictionaryRules.firstIndex(where: { $0.id == id }),
-                      preferences.dictionaryRules[index].isSnippet != newValue else { return }
-                if focusedField == .replacement(id) {
-                    focusedField = nil
-                }
-                if !newValue {
-                    let sanitized = Self.singleLine(preferences.dictionaryRules[index].replacement)
-                    var updated = preferences.dictionaryRules[index]
-                    updated.isSnippet = false
-                    updated.replacement = sanitized
-                    preferences.dictionaryRules[index] = updated
-                } else {
-                    preferences.dictionaryRules[index].isSnippet = true
-                }
-            }
-        )
-    }
-
-    private func binding<Value: Equatable>(
-        for id: UUID,
-        keyPath: WritableKeyPath<TranscriptPolish.Rule, Value>,
-        default fallback: Value
-    ) -> Binding<Value> {
-        Binding(
-            get: {
-                preferences.dictionaryRules.first { $0.id == id }?[keyPath: keyPath] ?? fallback
-            },
-            set: { newValue in
-                guard let index = preferences.dictionaryRules.firstIndex(where: { $0.id == id }),
-                      preferences.dictionaryRules[index][keyPath: keyPath] != newValue else { return }
-                preferences.dictionaryRules[index][keyPath: keyPath] = newValue
-            }
-        )
     }
 
     private func deleteRules(at offsets: IndexSet) {
@@ -157,9 +107,5 @@ struct CompanionTextSettingsView: View {
             focusedField = nil
         }
         preferences.dictionaryRules.removeAll { $0.id == id }
-    }
-
-    private static func singleLine(_ text: String) -> String {
-        text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).joined(separator: " ")
     }
 }

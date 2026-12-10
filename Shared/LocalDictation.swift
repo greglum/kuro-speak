@@ -3,22 +3,6 @@ import Darwin
 import Foundation
 import Speech
 
-enum DictationError: LocalizedError {
-    case microphoneDenied, microphoneUnavailable, microphoneInterrupted, modelUnavailable, emptyRecording
-    case sharedContainerUnavailable
-
-    var errorDescription: String? {
-        switch self {
-        case .microphoneDenied: "Allow microphone access in Settings, then try again."
-        case .microphoneUnavailable: "No microphone is available."
-        case .microphoneInterrupted: "The microphone stopped. Start a new recording."
-        case .modelUnavailable: "On-device English transcription is unavailable on this device."
-        case .emptyRecording: "No speech was recognized. Try again."
-        case .sharedContainerUnavailable: "Keyboard sharing is unavailable. Check the app group and signing."
-        }
-    }
-}
-
 enum LocalSpeech {
     static func transcriber() throws -> SpeechTranscriber {
         guard SpeechTranscriber.isAvailable else { throw DictationError.modelUnavailable }

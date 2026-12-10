@@ -19,7 +19,8 @@ targets:
     platform: macOS
     sources:
       - Mac
-      - Shared/LocalDictation.swift
+      - Shared/DictationError.swift
+      - Shared/DictionaryRuleEditing.swift
       - Shared/TranscriptPolish.swift
     dependencies:
       - package: Shelfwake
@@ -35,6 +36,8 @@ targets:
     platform: iOS
     sources:
       - iOS
+      - Shared/DictationError.swift
+      - Shared/DictionaryRuleEditing.swift
       - Shared/LocalDictation.swift
       - Shared/KeyboardSession.swift
       - Shared/TranscriptPolish.swift

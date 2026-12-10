@@ -61,7 +61,8 @@ check_tap_isolation() {
 }
 
 xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
-    -target arm64-apple-macosx26.0 -swift-version 6 -emit-sil \
+    -target arm64-apple-macosx26.0 -swift-version 6 -parse-as-library -wmo -module-name LocalAudioCheck -emit-sil \
+    "$project_dir/Shared/DictationError.swift" \
     "$project_dir/Shared/LocalDictation.swift" > "$scratch/local.sil"
 check_tap_isolation "$scratch/local.sil" "// closure #1 in DictationMicrophone.makeTapBlock()" 1
 echo "Audio tap isolation check passed"
@@ -70,7 +71,7 @@ xcrun swiftc -swift-version 6 -parse-as-library -wmo -module-name MacAudioCheck 
     -target arm64-apple-macosx26.0 -emit-sil \
     "$project_dir/Mac/AudioInputDevices.swift" \
     "$project_dir/Mac/MacAudioCapture.swift" \
-    "$project_dir/Shared/LocalDictation.swift" > "$scratch/mac-audio.sil"
+    "$project_dir/Shared/DictationError.swift" > "$scratch/mac-audio.sil"
 check_tap_isolation "$scratch/mac-audio.sil" "// closure #1 in MacAudioCapture.makeTapBlock(for:)" 1
 echo "Mac audio tap isolation check passed"
 
@@ -126,6 +127,7 @@ xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
     -I "$shelfwake_mod_dir" \
     "$project_dir/scripts/CheckMacDesktop.swift" \
     "$project_dir/scripts/CheckMacClipboard.swift" \
+    "$project_dir/scripts/CheckRewriteGuard.swift" \
     "$project_dir/Mac/MacSettings.swift" \
     "$project_dir/Mac/DictationHistory.swift" \
     "$project_dir/Mac/TranscriptRewriter.swift" \
@@ -146,7 +148,8 @@ xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
     "$project_dir/Mac/SettingsView.swift" \
     "$project_dir/Mac/DictionaryRulesSettings.swift" \
     "$project_dir/Mac/OnboardingView.swift" \
-    "$project_dir/Shared/LocalDictation.swift" \
+    "$project_dir/Shared/DictationError.swift" \
+    "$project_dir/Shared/DictionaryRuleEditing.swift" \
     "$project_dir/Shared/TranscriptPolish.swift" \
     "$shelfwake_link" \
     -o "$scratch/check-mac-desktop"
@@ -169,6 +172,7 @@ run_fixture "Mac desktop" "$scratch/check-mac-desktop"
 
 xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
     -target arm64-apple-macosx26.0 -swift-version 6 -warnings-as-errors \
+    "$project_dir/Shared/DictationError.swift" \
     "$project_dir/Shared/LocalDictation.swift" \
     "$project_dir/Shared/TranscriptPolish.swift" \
     "$project_dir/Shared/KeyboardSession.swift" \

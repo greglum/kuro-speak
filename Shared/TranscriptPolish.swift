@@ -16,6 +16,30 @@ enum TranscriptPolish {
         var capitalizeSentences: Bool = false
     }
 
+    private static let maxStoredRulesBytes = 256 * 1024
+
+    /// Decodes saved dictionary rules. `failed` means data exists but is oversized, unreadable,
+    /// or repeats a rule ID. Decoding never changes the stored bytes.
+    static func decodeStoredRules(_ data: Data?) -> (rules: [Rule], failed: Bool) {
+        guard let data else { return ([], false) }
+        guard data.count <= maxStoredRulesBytes,
+              let rules = try? JSONDecoder().decode([Rule].self, from: data),
+              hasUniqueIDs(rules) else { return ([], true) }
+        return (rules, false)
+    }
+
+    /// The bytes to save, or `nil` when `rules` must be rejected.
+    static func encodeRules(_ rules: [Rule]) -> Data? {
+        guard hasUniqueIDs(rules),
+              let data = try? JSONEncoder().encode(rules),
+              data.count <= maxStoredRulesBytes else { return nil }
+        return data
+    }
+
+    private static func hasUniqueIDs(_ rules: [Rule]) -> Bool {
+        Set(rules.map(\.id)).count == rules.count
+    }
+
     static func apply(_ text: String, options: Options) -> String {
         let source = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let rules = options.rules.compactMap { rule -> Rule? in

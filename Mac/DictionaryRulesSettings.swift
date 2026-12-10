@@ -2,11 +2,6 @@ import SwiftUI
 
 @MainActor
 struct DictionaryRulesSettings: View {
-    private enum RuleField: Hashable {
-        case trigger(UUID)
-        case replacement(UUID)
-    }
-
     @Bindable var settings: MacSettings
     @FocusState private var focusedField: RuleField?
 
@@ -48,10 +43,10 @@ struct DictionaryRulesSettings: View {
         let label = rule.trigger.trimmingCharacters(in: .whitespacesAndNewlines)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Toggle("", isOn: binding(for: rule.id, keyPath: \.enabled, default: true))
+                Toggle("", isOn: $settings.dictionaryRules.field(\.enabled, ofRule: rule.id, default: true))
                     .labelsHidden()
                     .accessibilityLabel(label.isEmpty ? "Enable rule" : "Enable \(label)")
-                TextField("Spoken trigger", text: binding(for: rule.id, keyPath: \.trigger, default: ""), prompt: Text("Spoken trigger"))
+                TextField("Spoken trigger", text: $settings.dictionaryRules.field(\.trigger, ofRule: rule.id, default: ""), prompt: Text("Spoken trigger"))
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("Spoken trigger")
@@ -73,9 +68,9 @@ struct DictionaryRulesSettings: View {
                 .accessibilityLabel(label.isEmpty ? "Delete empty rule" : "Delete rule \(label)")
             }
             HStack(spacing: 16) {
-                Toggle("Multiline snippet", isOn: snippetBinding(for: rule.id))
+                Toggle("Multiline snippet", isOn: $settings.dictionaryRules.snippet(ofRule: rule.id, focus: $focusedField))
                     .accessibilityLabel(label.isEmpty ? "Multiline snippet" : "Multiline snippet for \(label)")
-                Toggle("Case sensitive", isOn: binding(for: rule.id, keyPath: \.caseSensitive, default: false))
+                Toggle("Case sensitive", isOn: $settings.dictionaryRules.field(\.caseSensitive, ofRule: rule.id, default: false))
                     .accessibilityLabel(label.isEmpty ? "Case sensitive" : "Case sensitive for \(label)")
             }
             .font(.caption)
@@ -85,7 +80,7 @@ struct DictionaryRulesSettings: View {
 
     @ViewBuilder
     private func replacementField(for rule: TranscriptPolish.Rule) -> some View {
-        let base = binding(for: rule.id, keyPath: \.replacement, default: "")
+        let base = $settings.dictionaryRules.field(\.replacement, ofRule: rule.id, default: "")
         if rule.isSnippet {
             TextField("Replacement", text: base, prompt: Text("Replacement"), axis: .vertical)
                 .lineLimit(2...5)
@@ -93,56 +88,10 @@ struct DictionaryRulesSettings: View {
                 .textFieldStyle(.roundedBorder)
                 .accessibilityLabel("Replacement")
         } else {
-            let text = Binding(
-                get: { base.wrappedValue },
-                set: { base.wrappedValue = Self.singleLine($0) }
-            )
-            TextField("Replacement", text: text, prompt: Text("Replacement"))
+            TextField("Replacement", text: base.singleLine, prompt: Text("Replacement"))
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
                 .accessibilityLabel("Replacement")
         }
-    }
-
-    private func snippetBinding(for id: UUID) -> Binding<Bool> {
-        Binding(
-            get: {
-                settings.dictionaryRules.first { $0.id == id }?.isSnippet ?? false
-            },
-            set: { newValue in
-                guard let index = settings.dictionaryRules.firstIndex(where: { $0.id == id }),
-                      settings.dictionaryRules[index].isSnippet != newValue else { return }
-                if focusedField == .replacement(id) {
-                    focusedField = nil
-                }
-                var updated = settings.dictionaryRules[index]
-                updated.isSnippet = newValue
-                if !newValue {
-                    updated.replacement = Self.singleLine(updated.replacement)
-                }
-                settings.dictionaryRules[index] = updated
-            }
-        )
-    }
-
-    private func binding<Value: Equatable>(
-        for id: UUID,
-        keyPath: WritableKeyPath<TranscriptPolish.Rule, Value>,
-        default fallback: Value
-    ) -> Binding<Value> {
-        Binding(
-            get: {
-                settings.dictionaryRules.first { $0.id == id }?[keyPath: keyPath] ?? fallback
-            },
-            set: { newValue in
-                guard let index = settings.dictionaryRules.firstIndex(where: { $0.id == id }),
-                      settings.dictionaryRules[index][keyPath: keyPath] != newValue else { return }
-                settings.dictionaryRules[index][keyPath: keyPath] = newValue
-            }
-        )
-    }
-
-    private static func singleLine(_ text: String) -> String {
-        text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).joined(separator: " ")
     }
 }

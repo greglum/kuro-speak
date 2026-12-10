@@ -9,7 +9,6 @@ import ServiceManagement
 @MainActor @Observable
 final class MacSettings {
     static let clipboardRestoreDelayRange = 200...2000
-    private static let maxStoredRulesBytes = 256 * 1024
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var revertingRules = false
@@ -71,9 +70,7 @@ final class MacSettings {
     var dictionaryRules: [TranscriptPolish.Rule] {
         didSet {
             guard !revertingRules else { return }
-            guard Set(dictionaryRules.map(\.id)).count == dictionaryRules.count,
-                  let data = try? JSONEncoder().encode(dictionaryRules),
-                  data.count <= Self.maxStoredRulesBytes else {
+            guard let data = TranscriptPolish.encodeRules(dictionaryRules) else {
                 revertingRules = true
                 dictionaryRules = oldValue
                 revertingRules = false
@@ -103,20 +100,9 @@ final class MacSettings {
         saveHistoryToDisk = read("saveHistoryToDisk", false)
         experimentalAICleanupEnabled = read("experimentalAICleanupEnabled", false)
         onboardingCompleted = read("onboardingCompleted", false)
-        if let data = defaults.data(forKey: "kuroSpeak.dictionaryRules") {
-            if data.count <= Self.maxStoredRulesBytes,
-               let decoded = try? JSONDecoder().decode([TranscriptPolish.Rule].self, from: data),
-               Set(decoded.map(\.id)).count == decoded.count {
-                dictionaryRules = decoded
-                rulesLoadFailed = false
-            } else {
-                dictionaryRules = []
-                rulesLoadFailed = true
-            }
-        } else {
-            dictionaryRules = []
-            rulesLoadFailed = false
-        }
+        let stored = TranscriptPolish.decodeStoredRules(defaults.data(forKey: "kuroSpeak.dictionaryRules"))
+        dictionaryRules = stored.rules
+        rulesLoadFailed = stored.failed
     }
 
     var launchAtLoginStatus: SMAppService.Status { SMAppService.mainApp.status }
