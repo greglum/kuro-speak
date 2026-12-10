@@ -41,6 +41,7 @@ final class DictationHUDState {
     var onCopyRecovery: (@MainActor () -> Void)?
     var onDiscardRecovery: (@MainActor () -> Void)?
     var onRetryInsert: (@MainActor () -> Void)?
+    var retryAvailable = true
 }
 
 /// Shows the HUD without activating Kuro Speak, so the user's editor keeps focus.
@@ -54,6 +55,11 @@ final class DictationHUDState {
 
     var isVisible: Bool { panel?.isVisible ?? false }
     var currentPhase: DictationHUDState.Phase { state.phase }
+    /// Hides Retry when inserting again could duplicate text or cannot help.
+    var retryAvailable: Bool {
+        get { state.retryAvailable }
+        set { state.retryAvailable = newValue }
+    }
 
     init(deliveredAutoHide: Duration = .milliseconds(1600), errorAutoHide: Duration = .milliseconds(4000)) {
         self.deliveredAutoHide = deliveredAutoHide
@@ -279,7 +285,7 @@ private struct DictationHUDView: View {
             secondaryLines(preview, label: "Transcript")
             HStack(spacing: KuroDesign.sm) {
                 Spacer(minLength: 0)
-                if let retry = state.onRetryInsert {
+                if state.retryAvailable, let retry = state.onRetryInsert {
                     action("Retry", "arrow.clockwise", hint: "Tries to insert the transcript again.") { retry() }
                 }
                 action("Dismiss", "xmark", hint: "Discards the transcript.") { state.onDiscardRecovery?() }

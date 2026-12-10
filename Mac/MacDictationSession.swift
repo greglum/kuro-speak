@@ -5,10 +5,19 @@ import Foundation
 @MainActor
 final class MacDictationSession {
     enum FinishReason {
-        case stopped, limit, interrupted
+        case stopped, limit, interrupted, recognitionFailed
 
         var emptyRecordingError: DictationError {
             self == .interrupted ? .microphoneInterrupted : .emptyRecording
+        }
+
+        /// Set when the session ended abnormally, so the text goes to copy recovery instead of the saved target.
+        var recoveryMessage: String? {
+            switch self {
+            case .interrupted: "Microphone interrupted. Transcript ready to copy."
+            case .recognitionFailed: "Speech recognition failed. Transcript ready to copy."
+            case .stopped, .limit: nil
+            }
         }
     }
 
@@ -18,9 +27,12 @@ final class MacDictationSession {
         let message: String
         let pending: Bool
         let requiresManualPaste: Bool
-        let beep: Bool
+        var beep: Bool
         let label: String
         let appName: String?
+
+        /// Retry would do nothing for a multiline terminal paste, and could insert twice after an unconfirmed write.
+        var allowsRetry: Bool { !requiresManualPaste && outcome != .unconfirmed }
     }
 
     private let audioCapture = MacAudioCapture()
@@ -171,11 +183,17 @@ final class MacDictationSession {
         finish: @escaping @MainActor () async throws -> String, target: InsertionTarget?,
         settings: MacSettings, missingMessage: String, reason: FinishReason
     ) async throws -> DeliveryResult {
+        var reason = reason
+        var recognizerError: (any Error)?
         let raw: String
         do {
             raw = try await finish()
         } catch DictationError.emptyRecording {
             throw reason.emptyRecordingError
+        } catch let failure as PartialTranscriptError {
+            raw = failure.finalized
+            recognizerError = failure.underlying
+            reason = .recognitionFailed
         }
         try Task.checkCancellation()
         let text = await polishAndRewrite(
@@ -185,11 +203,16 @@ final class MacDictationSession {
             aiCleanupEnabled: settings.experimentalAICleanupEnabled && target?.kind != .pasteOnly(isTerminal: true)
         )
         try Task.checkCancellation()
-        guard !text.isEmpty else { throw reason.emptyRecordingError }
-        if reason == .interrupted {
-            return Self.deliverText(text, to: nil, settings: settings, missingMessage: "Microphone interrupted. Transcript ready to copy.")
+        guard !text.isEmpty else { throw recognizerError ?? reason.emptyRecordingError }
+        if let recoveryMessage = reason.recoveryMessage {
+            var result = Self.deliverText(text, to: nil, settings: settings, missingMessage: recoveryMessage)
+            result.beep = true
+            return result
         }
-        return Self.deliverText(text, to: target, settings: settings, missingMessage: missingMessage)
+        var result = Self.deliverText(text, to: target, settings: settings, missingMessage: missingMessage)
+        // Without a saved target, manual copy is the expected result and does not beep.
+        if result.outcome == .manualCopy { result.beep = target != nil }
+        return result
     }
 
     func polishAndRewrite(

@@ -18,7 +18,9 @@ struct PromptDictationMac: App {
             }
             if dictation.pendingText != nil {
                 Button("Copy Transcript") { dictation.copy() }
-                Button("Retry Insert") { dictation.retryInsert() }
+                if dictation.canRetryInsert {
+                    Button("Retry Insert") { dictation.retryInsert() }
+                }
                 Button("Discard Transcript") { dictation.discard() }
             }
             if !dictation.accessibilityEnabled {

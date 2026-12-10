@@ -2,6 +2,7 @@ import Foundation
 @preconcurrency import AVFoundation
 import CoreMedia
 import Speech
+import Synchronization
 
 struct StreamingConfig: Sendable {
     var locale: Locale
@@ -106,6 +107,7 @@ final class StreamingSpeechSession {
             }
 
             let (input, continuation) = AsyncStream<AnalyzerInput>.makeStream()
+            let finalized = FinalizedText()
             return try await withThrowingTaskGroup(of: String?.self) { group in
                 group.addTask {
                     defer { continuation.finish() }
@@ -137,6 +139,7 @@ final class StreamingSpeechSession {
                         let text = String(result.text.characters)
                         if result.isFinal {
                             committed += text
+                            finalized.set(committed)
                             pendingVolatile = ""
                         } else {
                             pendingVolatile = text
@@ -162,13 +165,35 @@ final class StreamingSpeechSession {
                     group.cancelAll()
                     continuation.finish()
                     await analyzer.cancelAndFinishNow()
-                    throw error
+                    throw PartialTranscriptError.wrapping(error, finalized: finalized.value)
                 }
             }
         } onCancel: {
             Task { await analyzer.cancelAndFinishNow() }
         }
     }
+}
+
+/// A recognizer failure after some speech was finalized, so that text can still reach copy recovery.
+struct PartialTranscriptError: LocalizedError {
+    let finalized: String
+    let underlying: any Error
+
+    var errorDescription: String? { underlying.localizedDescription }
+
+    /// Keeps cancellation, empty recordings, and failures before any final result unchanged.
+    static func wrapping(_ error: any Error, finalized: String) -> any Error {
+        let text = finalized.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty || Task.isCancelled || error is CancellationError || error is PartialTranscriptError { return error }
+        if let dictationError = error as? DictationError, case .emptyRecording = dictationError { return error }
+        return PartialTranscriptError(finalized: text, underlying: error)
+    }
+}
+
+private final class FinalizedText: Sendable {
+    private let storage = Mutex("")
+    var value: String { storage.withLock { $0 } }
+    func set(_ text: String) { storage.withLock { $0 = text } }
 }
 
 private enum StreamingError: LocalizedError {

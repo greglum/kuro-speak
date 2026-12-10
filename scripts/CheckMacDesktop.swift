@@ -27,7 +27,7 @@ struct FixtureFailure: LocalizedError {
         try await checkHUD()
         try checkWindowHost()
         try checkPermissionMonitor()
-        try checkDictationRecoveryAndShortcuts()
+        try await checkDictationRecoveryAndShortcuts()
         print("Mac desktop offline fixtures passed")
     }
 
@@ -426,7 +426,7 @@ struct FixtureFailure: LocalizedError {
         try require(weakMonitor == nil, "Permission monitor did not deallocate while monitoring")
     }
 
-    private static func checkDictationRecoveryAndShortcuts() throws {
+    private static func checkDictationRecoveryAndShortcuts() async throws {
         let failedRecoveryCopy = MacDictation.resolveExplicitCopy(
             copied: false, clearRecovery: true, pendingText: "Draft", currentStatus: "Focus changed"
         )
@@ -467,5 +467,17 @@ struct FixtureFailure: LocalizedError {
         let session = MacDictationSession()
         session.tearDown()
         try require(!session.isCaptureActive, "MacDictationSession.tearDown() must leave capture inactive")
+        let suite = "CheckMacDesktop.\(UUID())"
+        guard let defaults = UserDefaults(suiteName: suite) else { throw FixtureFailure(message: "Could not create a fixture defaults suite") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let partial = PartialTranscriptError.wrapping(DictationError.modelUnavailable, finalized: "Hello there ")
+        try require(PartialTranscriptError.wrapping(DictationError.modelUnavailable, finalized: " ") is DictationError, "Empty finalized text must keep the original error")
+        let failed = try await session.transcribeAndDeliver(
+            finish: { throw partial }, target: nil, settings: MacSettings(defaults: defaults), missingMessage: "Transcript ready to copy", reason: .stopped
+        )
+        try require(failed.message == "Speech recognition failed. Transcript ready to copy." && failed.pending && failed.beep && failed.text.hasPrefix("Hello there"),
+                    "Recognizer failure must send finalized text to copy recovery")
+        let unconfirmed = MacDictationSession.DeliveryResult(outcome: .unconfirmed, text: "Hi", message: "", pending: true, requiresManualPaste: false, beep: true, label: "", appName: nil)
+        try require(!unconfirmed.allowsRetry && failed.allowsRetry, "Retry must be unavailable only after an unconfirmed insertion or terminal multiline paste")
     }
 }

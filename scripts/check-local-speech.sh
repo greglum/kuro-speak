@@ -144,6 +144,7 @@ xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
     "$project_dir/Mac/StreamingSpeech.swift" \
     "$project_dir/Mac/MacDictationSession.swift" \
     "$project_dir/Mac/MacDictation.swift" \
+    "$project_dir/Mac/ExplicitCopyDecision.swift" \
     "$project_dir/Mac/ShortcutRecorderField.swift" \
     "$project_dir/Mac/SettingsView.swift" \
     "$project_dir/Mac/RecentHistorySettings.swift" \

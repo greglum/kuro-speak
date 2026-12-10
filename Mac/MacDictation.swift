@@ -39,6 +39,7 @@ final class MacDictation {
     var microphoneDenied: Bool { permissions.microphone == .denied || permissions.microphone == .restricted }
     var shortcutDisplay: String { shortcut.displayString }
     var pendingText: String? { pendingDelivery?.text }
+    var canRetryInsert: Bool { pendingDelivery?.allowsRetry ?? false }
     var recentEntries: [DictationHistoryEntry] { Array(history.entries.prefix(5)) }
     var canStart: Bool { phase == .idle && pendingText == nil }
     var isRecording: Bool { if case .recording = phase { true } else { false } }
@@ -118,7 +119,12 @@ final class MacDictation {
     func updateShortcut(_ newShortcut: DictationShortcut) -> String? {
         active.pressStart = nil
         do {
-            if let hotKey { try hotKey.updateShortcut(newShortcut) } else { hotKey = try makeHotKey(newShortcut) }
+            if let hotKey { try hotKey.updateShortcut(newShortcut) } else {
+                let replacement = try makeHotKey(newShortcut)
+                // A recording started from the menu while no shortcut was registered still needs Escape.
+                replacement.setEscapeCancelEnabled(canCancel)
+                hotKey = replacement
+            }
             settings.shortcutKeyCode = newShortcut.keyCode
             settings.shortcutModifiers = newShortcut.carbonModifiers
             shortcutError = nil
@@ -150,7 +156,7 @@ final class MacDictation {
     }
     func retryInsert() {
         guard phase == .idle, let pendingDelivery else { return }
-        if pendingDelivery.requiresManualPaste {
+        if !pendingDelivery.allowsRetry {
             status = pendingDelivery.message
             announce(status)
             return
@@ -198,20 +204,6 @@ final class MacDictation {
         case .recording: finish()
         case .processing: beepIfShortcut(source)
         }
-    }
-
-    struct ExplicitCopyDecision: Equatable { let clearPending: Bool; let status: String; let hudPhase: DictationHUDState.Phase; let announcement: String }
-
-    static func resolveExplicitCopy(copied: Bool, clearRecovery: Bool, pendingText: String?, currentStatus: String) -> ExplicitCopyDecision {
-        let message = copied ? "Transcript copied" : "Could not copy the transcript."
-        if copied && clearRecovery {
-            return .init(clearPending: true, status: message, hudPhase: .delivered(message: "Copied"), announcement: message)
-        }
-        if let pendingText {
-            let recoveryStatus = clearRecovery ? message : currentStatus
-            return .init(clearPending: false, status: recoveryStatus, hudPhase: .recovery(status: recoveryStatus, preview: pendingText), announcement: message)
-        }
-        return .init(clearPending: false, status: message, hudPhase: copied ? .delivered(message: "Copied") : .error(message: message), announcement: message)
     }
 
     private func applyExplicitCopy(_ copied: Bool, clearRecovery: Bool) {
@@ -279,7 +271,9 @@ final class MacDictation {
                     if settings.showLivePreviewInHUD { pushHUD() }
                 },
                 onFailure: { [weak self] error in
-                    if let self, phase == .recording(id) { failRecording(error.localizedDescription) }
+                    guard let self, phase == .recording(id) else { return }
+                    // Finalized text survives a recognizer failure and finishes through copy recovery.
+                    if error is PartialTranscriptError { finish(.recognitionFailed) } else { failRecording(error.localizedDescription) }
                 }
             )
             guard isPreparing(id) else { return }
@@ -346,8 +340,7 @@ final class MacDictation {
                 missingMessage: active.noTargetMsg ?? "Transcript ready to copy", reason: reason
             )
             guard isProcessing(id) else { return }
-            let beep = reason == .interrupted || (result.outcome == .manualCopy ? active.target != nil : result.beep)
-            applyOutcome(result, beepOnRecovery: src == .shortcut && beep)
+            applyOutcome(result, beepOnRecovery: src == .shortcut && result.beep)
             history.record(.init(id: UUID(), timestamp: .now, text: result.text, localeIdentifier: settings.localeIdentifier, destinationApp: result.appName, outcomeLabel: result.label))
         } catch {
             guard isProcessing(id) else { return }
@@ -411,6 +404,7 @@ final class MacDictation {
         clearFailure()
         pendingDelivery = result
         status = result.message
+        hud.retryAvailable = result.allowsRetry
         hud.update(.recovery(status: status, preview: result.text))
         after(.pending, .seconds(45)) { d in
             let expired = "Transcript cleared from the Kuro Speak menu after 45 seconds."
