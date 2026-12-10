@@ -108,7 +108,7 @@ final class StreamingSpeechSession {
 
             let (input, continuation) = AsyncStream<AnalyzerInput>.makeStream()
             let finalized = FinalizedText()
-            return try await withThrowingTaskGroup(of: String?.self) { group in
+            do { return try await withThrowingTaskGroup(of: String?.self) { group in
                 group.addTask {
                     defer { continuation.finish() }
                     var feed = PCMFeed(format: format, continuation: continuation)
@@ -165,8 +165,11 @@ final class StreamingSpeechSession {
                     group.cancelAll()
                     continuation.finish()
                     await analyzer.cancelAndFinishNow()
-                    throw PartialTranscriptError.wrapping(error, finalized: finalized.value)
+                    throw error
                 }
+            } } catch {
+                // Read the finalized text only after the group has joined the results task.
+                throw PartialTranscriptError.wrapping(error, finalized: finalized.value)
             }
         } onCancel: {
             Task { await analyzer.cancelAndFinishNow() }

@@ -197,8 +197,10 @@ final class MobileDictation {
     }
 
     /// Also called when the app becomes active, before a stale transcript can be shown.
+    var retainedTranscriptExpired: Bool { !isActive && transcript != nil && ContinuousClock.now >= deadline }
+
     func expireRetainedTranscript() {
-        guard !isActive, transcript != nil, ContinuousClock.now >= deadline else { return }
+        guard retainedTranscriptExpired else { return }
         transcript = nil
         clearRecoveryTimer()
         message = "Transcript cleared after 45 seconds."

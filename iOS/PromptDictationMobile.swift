@@ -34,7 +34,7 @@ private struct MobileDictationView: View {
     }
 
     @ViewBuilder private var transcriptActions: some View {
-        if let transcript = dictation.transcript {
+        if let transcript = dictation.transcript, !dictation.retainedTranscriptExpired {
             if scenePhase == .active {
                 Text(transcript)
                 Button("Copy Transcript") { dictation.copy() }
