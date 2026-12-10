@@ -210,10 +210,10 @@ end
             not isinstance(shelfwake, dict) or shelfwake.get("url") != SHELFWAKE_URL or not set(shelfwake) <= PACKAGE_KEYS))
     ):
         fail(yaml_path, line, f"packages must contain only Shelfwake from {SHELFWAKE_URL} with keys {sorted(PACKAGE_KEYS)} (PACKAGE_KEYS in scripts/check_project_config.py)")
-    # Scheme pre and post actions run scripts too.
+    # Scheme actions (top-level or per target) and generator commands run scripts too.
     for path in sorted(key_lines):
-        if path.startswith("schemes/") and path.rsplit("/", 1)[-1] in ("preActions", "postActions"):
-            fail(yaml_path, key_lines[path], f"{path} is not allowed: scheme actions run unscanned scripts")
+        if path.rsplit("/", 1)[-1] in ("preActions", "postActions", "preGenCommand", "postGenCommand"):
+            fail(yaml_path, key_lines[path], f"{path} is not allowed: scheme actions and generator commands run unscanned scripts")
     targets, line = project_value("targets")
     if not isinstance(targets, dict):
         fail(yaml_path, line, "targets must be a mapping")

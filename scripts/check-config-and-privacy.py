@@ -398,7 +398,7 @@ for rel_dir in check_project_config.SCANNED_DIRS:
                 module = tokens[i + 2] if tokens[i + 1:i + 2] and tokens[i + 1] in import_kinds else "".join(tokens[i + 1:i + 2])
                 if module in forbidden_imports:
                     fail(path, line_at(source, offsets, i), f"offline-only app target must not import `{module}`")
-            if token == "string" and tokens[i + 1:i + 2] == [":"] and i >= 2 and tokens[i - 1] == "(" and tokens[i - 2] in ("URL", "URLComponents", "NSURL", "NSURLComponents"):
+            if token == "string" and tokens[i + 1:i + 2] == [":"] and i >= 2 and tokens[i - 1] == "(" and tokens[i - 2] in ("URL", "URLComponents", "NSURL", "NSURLComponents", "init"):
                 j = i + 2
                 while tokens[j:j + 1] == ["("]:
                     j += 1

@@ -241,7 +241,10 @@ CASES = [
     ("bad_q_mac_build_rules", "buildRules", yml("    sources: [Mac]\n", "    sources: [Mac]\n    buildRules: [{fileType: sourcecode.swift, script: make}]\n"), {}),
     ("bad_q_mac_build_tool_plugins", "buildToolPlugins", yml("    sources: [Mac]\n", "    sources: [Mac]\n    buildToolPlugins: [{plugin: Gen, package: Shelfwake}]\n"), {}),
     ("bad_q_scheme_pre_action", "preActions", yml("targets:\n", "schemes:\n  Mac:\n    build:\n      targets: {PromptDictationMac: all}\n      preActions: [{script: make}]\ntargets:\n"), {}),
+    ("bad_q_post_gen_command", "postGenCommand", yml("targets:\n", "options:\n  postGenCommand: make\ntargets:\n"), {}),
+    ("bad_q_target_scheme_action", "preActions", yml("  PromptDictationMac:\n", "  PromptDictationMac:\n    scheme:\n      preActions: [{script: make}]\n"), {}),
     ("bad_s_nsurl_literal", "remote URL", {POLISH: 'import Foundation\nlet d = try? Data(contentsOf: NSURL(string: "https://example.com/x")! as URL)\n'}, {}),
+    ("bad_s_url_init_literal", "remote URL", {POLISH: 'import Foundation\nlet u = URL.init(string: "https://example.com/x")\n'}, {}),
     ("bad_s_stream_to_host", "getStreamsToHost", {POLISH: 'import Foundation\nfunc f() { var i: InputStream?; var o: OutputStream?; Stream.getStreamsToHost(withName: "example.com", port: 80, inputStream: &i, outputStream: &o) }\n'}, {}),
     ("bad_q_fourth_target_pre_build_script", "preBuildScripts", yml("  PromptDictationMobile:\n", (
         "  Extra:\n    type: tool\n    platform: macOS\n    sources: [Mac]\n    preBuildScripts: [{script: make}]\n"
