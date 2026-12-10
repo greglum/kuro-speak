@@ -208,8 +208,9 @@ final class DictationKeyboard: UIInputViewController {
     }
 
     private func configure(_ button: UIButton, for control: Control) {
-        button.setContentHuggingPriority(.required, for: .horizontal)
+        button.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         button.addAction(UIAction { [weak self] _ in self?.pressedTickets[control] = self?.displayedTicket }, for: .touchDown)
         button.addAction(UIAction { [weak self] _ in self?.pressedTickets[control] = nil }, for: [.touchCancel, .touchUpOutside])
         button.addAction(UIAction { [weak self] _ in self?.perform(control) }, for: .touchUpInside)

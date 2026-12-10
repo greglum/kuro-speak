@@ -63,6 +63,8 @@ struct CompanionTextSettingsView: View {
                     deleteRule(id: rule.id)
                 } label: {
                     Image(systemName: "trash")
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel(label.isEmpty ? "Delete empty rule" : "Delete rule \(label)")
