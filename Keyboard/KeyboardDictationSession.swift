@@ -66,7 +66,9 @@ extension DictationKeyboard {
         case .processing:
             show(status.message ?? "Transcribing…", button: "Working", enabled: false)
         case .result:
-            show(status.message ?? "Transcript ready", button: "Insert")
+            // A message carried over from processing (the 3-minute limit) must still say the transcript is ready,
+            // and that part goes first so a truncated line keeps it.
+            show(status.message.map { "Transcript ready. \($0)" } ?? "Transcript ready", button: "Insert")
         case .delivering:
             if status.delivery?.claim == completedInsertion?.claim {
                 show("Transcript inserted", button: "Done", enabled: false)
