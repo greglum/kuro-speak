@@ -29,7 +29,7 @@ extension DictationKeyboard {
                 requested = nil
                 if let text = transport.takeDelivery(for: delivery.claim) {
                     completedInsertion = (delivery.claim, ContinuousClock.now.advanced(by: .seconds(2)))
-                    textDocumentProxy.insertText(text)
+                    textDocumentProxy.insertText(needsLeadingSpace(before: text) ? " " + text : text)
                     // A lost completion still expires on the host.
                     try? transport.send(.init(ticket: status.ticket, action: .completeInsertion(delivery.claim)))
                     show("Transcript inserted", button: "Done", enabled: false)
@@ -149,5 +149,16 @@ extension DictationKeyboard {
                 UIAccessibility.post(notification: .announcement, argument: text)
             }
         }
+    }
+
+    /// A transcript that follows a word or closing mark would run into it ("done.Next"), so it gets one space.
+    /// A selection, a cursor inside a word, an address field, or no readable text leaves the transcript as is.
+    private func needsLeadingSpace(before text: String) -> Bool {
+        let proxy = textDocumentProxy
+        guard let previous = proxy.documentContextBeforeInput?.last, let first = text.first,
+              proxy.selectedText?.isEmpty ?? true, proxy.keyboardType != .URL, proxy.keyboardType != .emailAddress,
+              proxy.documentContextAfterInput?.first.map({ $0.isLetter || $0.isNumber }) != true else { return false }
+        return (previous.isLetter || previous.isNumber || ".,;!?)]”".contains(previous))
+            && (first.isLetter || first.isNumber || "\"“([".contains(first))
     }
 }
