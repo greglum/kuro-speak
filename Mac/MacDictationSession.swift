@@ -69,7 +69,7 @@ final class MacDictationSession {
             && (text.contains("\n") || text.contains("\r"))
         let info: (String, Bool, Bool, String) = switch outcome {
         case .inserted: ("Transcript inserted", false, false, "Inserted")
-        case .pasteRequested: ("Paste requested. Transcript is on the clipboard.", false, false, "Pasted")
+        case .pasteRequested: (options.restoreClipboard ? "Paste requested." : "Paste requested. Transcript is on the clipboard.", false, false, "Pasted")
         case .clipboardOnly: ("Destination changed. Transcript is on this Mac’s clipboard.", true, true, "Clipboard")
         case .focusChanged: ("Destination changed. Transcript ready to copy.", true, true, "Focus changed")
         case .clipboardChanged: ("Clipboard changed while recording. Transcript ready to copy.", true, true, "Clipboard changed")

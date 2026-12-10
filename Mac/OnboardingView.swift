@@ -190,7 +190,7 @@ struct OnboardingView: View {
                     if settings.restoreClipboardAfterPaste {
                         switch permissions.clipboardRestore {
                         case .alwaysAllow: Text("Clipboard access is allowed.").foregroundStyle(.secondary)
-                        case .askOrDefault: Text("macOS may ask for clipboard access.").foregroundStyle(.secondary)
+                        case .askOrDefault: Text("Skipped until you allow clipboard access in Settings.").foregroundStyle(.secondary)
                         case .denied: Text("Clipboard access is denied.").foregroundStyle(KuroDesign.warningTint)
                         }
                     }
