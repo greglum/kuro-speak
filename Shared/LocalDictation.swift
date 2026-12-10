@@ -199,10 +199,6 @@ final class DictationMicrophone {
             let parts = url.deletingPathExtension().lastPathComponent.split(separator: "-", maxSplits: 1)
             guard parts.count == 2, let pid = pid_t(parts[0]), pid > 0, pid != getpid(),
                   UUID(uuidString: String(parts[1])) != nil else { continue }
-            #if os(macOS)
-            // A separately launched Mac app can still own its recording.
-            guard kill(pid, 0) == -1, errno == ESRCH else { continue }
-            #endif
             try? manager.removeItem(at: url)
         }
     }

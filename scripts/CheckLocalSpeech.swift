@@ -32,7 +32,7 @@ struct CheckLocalSpeech {
         let directory = temp.appendingPathComponent("\(bundle).recordings")
         try manager.createDirectory(at: directory, withIntermediateDirectories: false)
         let abandoned = directory.appendingPathComponent("2147483647-\(UUID()).caf")
-        let active = directory.appendingPathComponent("\(getppid())-\(UUID()).caf")
+        let active = directory.appendingPathComponent("\(getpid())-\(UUID()).caf")
         try Data().write(to: abandoned)
         try Data().write(to: active)
 
