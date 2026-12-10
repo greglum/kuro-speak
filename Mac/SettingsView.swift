@@ -235,7 +235,7 @@ struct SettingsView: View {
     }
 
     private func historyEntryRow(_ entry: DictationHistoryEntry) -> some View {
-        let summary = historyEntrySummary(entry)
+        let summary = entry.timestamp.formatted(date: .abbreviated, time: .shortened)
         return VStack(alignment: .leading, spacing: 4) {
             Text(entry.text).lineLimit(3)
             HStack(spacing: 8) {
@@ -245,9 +245,9 @@ struct SettingsView: View {
                 Text(entry.outcomeLabel)
                 Spacer()
                 Button("Copy") { onCopyHistory(entry.text) }
-                    .accessibilityLabel("Copy dictation \(summary)")
+                    .accessibilityLabel("Copy dictation from \(summary)")
                 Button("Delete", role: .destructive) { history.remove(id: entry.id) }
-                    .accessibilityLabel("Delete dictation \(summary)")
+                    .accessibilityLabel("Delete dictation from \(summary)")
             }
             .font(.caption).foregroundStyle(.secondary)
         }
@@ -329,14 +329,6 @@ struct SettingsView: View {
         case .askOrDefault: ("Ask or Default", KuroDesign.warningTint)
         case .denied: ("Denied", KuroDesign.errorTint)
         }
-    }
-
-    private func historyEntrySummary(_ entry: DictationHistoryEntry) -> String {
-        let collapsed = entry.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        if collapsed.isEmpty {
-            return entry.timestamp.formatted(date: .abbreviated, time: .shortened)
-        }
-        return collapsed.count > 40 ? "\(collapsed.prefix(40))…" : collapsed
     }
 
     private func openSettings(_ opened: Bool) { permissionsError = opened ? nil : "Could not open System Settings." }
