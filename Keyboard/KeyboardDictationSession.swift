@@ -84,15 +84,22 @@ extension DictationKeyboard {
         }
     }
 
+    /// While Retry is shown, the main button repeats the control whose send failed.
+    func intent(for control: Control) -> Control {
+        if control == .dictate, let sendError, sendError.ticket == displayedTicket { sendError.control } else { control }
+    }
+
     func perform(_ control: Control) {
         let intendedTicket = pressedTickets.removeValue(forKey: control) ?? displayedTicket
+        let effectiveControl = intent(for: control)
+        let intendedControl = control == .dictate ? pressedIntent ?? effectiveControl : effectiveControl
+        if control == .dictate { pressedIntent = nil }
         // A delayed tap should never perform the next phase's action.
         guard hasFullAccess, let transport, let status = transport.status(),
-              intendedTicket == status.ticket, displayedTicket == status.ticket else {
+              intendedTicket == status.ticket, displayedTicket == status.ticket, intendedControl == effectiveControl else {
             refresh()
             return
         }
-        let effectiveControl = (sendError?.ticket == status.ticket && control == .dictate) ? sendError!.control : control
         let pending: (action: KeyboardSession.Command.Action, status: String, button: String)
         var insertion: InsertionRequest?
         switch (effectiveControl, status.phase) {

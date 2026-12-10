@@ -441,7 +441,8 @@ struct FixtureFailure: LocalizedError {
         )
         try require(
             !historyDuringRecovery.clearPending && historyDuringRecovery.status == "Focus changed"
-                && historyDuringRecovery.hudPhase == .recovery(status: "Focus changed", preview: "Draft"),
+                && historyDuringRecovery.hudPhase == .recovery(status: "Focus changed", preview: "Draft")
+                && historyDuringRecovery.announcement == "History transcript copied",
             "History copy must not overwrite active recovery HUD"
         )
         try require(

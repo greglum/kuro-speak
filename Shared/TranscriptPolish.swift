@@ -51,11 +51,14 @@ enum TranscriptPolish {
 
         // Backtick runs, email addresses, links, paths, and technical tokens are indivisible.
         // Dotted names may contain hyphens (docker-compose.yml) unless they start with a digit, so 3.5-4.5 stays two numbers.
+        // A digit-led hyphenated name still counts when it has a letter before the dot and ends in a lowercase label
+        // (7-eleven.com), so 10-20.Then and 7-eleven.Then stay open to rules.
         let tokens = source.matches(of: #/
             (?<ticks>\x60+)(?!\x60)(?:[^\x60]|\x60+(?!\x60))*?(?:\k<ticks>(?!\x60)|\z)
             | \w+(?:(?:[.'’-]|\++)\w+)*@(?!\d+\.\d)(?>(?:\w+(?:-\w+)*\.(?=\w))+)[A-Za-z]{2,}(?![\w/\\-])
             | (?:[A-Za-z][A-Za-z0-9+.-]*://|www\.)[^\s\x60<>"“”]*[^\s\x60<>"“”'’.,!?;:)\]}]
             | (?:[\w.~-]+[/\\]|/|[A-Za-z]:\\)(?:[^\s\x60<>"“”]*[^\s\x60<>"“”'’.,!?;:)\]}])?
+            | (?=[\d-]*[^\W\d])\d\w*(?:-\w+)+(?:\.\w+(?:-\w+)*)*\.[a-z]{2,}(?!\w)
             | (?!\d)\w+(?:-\w+)*(?:\.\w+(?:-\w+)*)+
             | \w+(?:\.\w+)+
             | \.\w+

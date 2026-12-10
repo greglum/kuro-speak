@@ -89,6 +89,7 @@ func runTranscriptPolishChecks() throws {
     try expect("mail o'connor@example.com", "mail o'connor@example.com", options: .init(rules: [.init(trigger: "o'connor", replacement: "editor")]))
     try expect("mail o’connor@example.com", "mail o’connor@example.com", options: .init(rules: [.init(trigger: "o’connor", replacement: "editor")]))
     try expect("edit docker-compose.yml", "edit docker-compose.yml", options: .init(rules: [.init(trigger: "docker-compose", replacement: "Docker Compose")]))
+    try expect("open 7-eleven.com", "open 7-eleven.com", options: .init(rules: [.init(trigger: "7-eleven", replacement: "7 Eleven")]))
     try expect("add lodash@4.17.21", "add lodash-es@4.17.21", options: .init(rules: [.init(trigger: "lodash", replacement: "lodash-es")]))
     let whole = TranscriptPolish.Options(rules: [.init(trigger: "owner@example.com", replacement: "other@example.com")])
     try expect("open owner@example.com/notes", "open owner@example.com/notes", options: whole)

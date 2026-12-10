@@ -22,6 +22,8 @@ final class DictationKeyboard: UIInputViewController {
     private var poller: Task<Void, Never>?
     var displayedTicket: UUID?
     var pressedTickets: [Control: UUID] = [:]
+    /// What the main button would do at touch-down, so a release after Retry expires or changes cannot run another action.
+    var pressedIntent: Control?
     var requested: (ticket: UUID, status: String, button: String, until: ContinuousClock.Instant)?
     var pendingInsertion: InsertionRequest?
     var isVisible = false
@@ -177,6 +179,7 @@ final class DictationKeyboard: UIInputViewController {
         stopDeleteRepeat()
         lastAnnouncement = nil
         pressedTickets.removeAll()
+        pressedIntent = nil
         pendingInsertion = nil
         completedInsertion = nil
         sendError = nil
@@ -211,8 +214,14 @@ final class DictationKeyboard: UIInputViewController {
         button.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        button.addAction(UIAction { [weak self] _ in self?.pressedTickets[control] = self?.displayedTicket }, for: .touchDown)
-        button.addAction(UIAction { [weak self] _ in self?.pressedTickets[control] = nil }, for: [.touchCancel, .touchUpOutside])
+        button.addAction(UIAction { [weak self] _ in
+            self?.pressedTickets[control] = self?.displayedTicket
+            if control == .dictate { self?.pressedIntent = self?.intent(for: .dictate) }
+        }, for: .touchDown)
+        button.addAction(UIAction { [weak self] _ in
+            self?.pressedTickets[control] = nil
+            if control == .dictate { self?.pressedIntent = nil }
+        }, for: [.touchCancel, .touchUpOutside])
         button.addAction(UIAction { [weak self] _ in self?.perform(control) }, for: .touchUpInside)
     }
 
