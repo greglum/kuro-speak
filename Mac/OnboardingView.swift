@@ -13,6 +13,7 @@ struct OnboardingView: View {
     @State private var step = Step.permissions
     @State private var microphoneError = false
     @State private var accessibilityError = false
+    @State private var clipboardError = false
     @State private var assetState: SpeechAssetState?
     @State private var downloadError: String?
     @State private var downloadTask: Task<Void, Never>?
@@ -211,7 +212,13 @@ struct OnboardingView: View {
                             Text("Skipped until you allow clipboard access.").foregroundStyle(.secondary)
                             Button("Request Access") { permissions.requestClipboardRestoreAccess() }
                                 .accessibilityLabel("Request Clipboard access")
-                        case .denied: Text("Clipboard access is denied.").foregroundStyle(KuroDesign.warningTint)
+                        case .denied:
+                            Text("Clipboard access is denied.").foregroundStyle(KuroDesign.warningTint)
+                            Button("Open System Settings") { clipboardError = !permissions.openPrivacySettings() }
+                                .accessibilityLabel("Open Clipboard System Settings")
+                            if clipboardError {
+                                Text("Open System Settings and go to Privacy & Security.").foregroundStyle(KuroDesign.errorTint)
+                            }
                         }
                     }
                 }
