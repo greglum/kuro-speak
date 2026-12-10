@@ -168,6 +168,7 @@ struct OnboardingView: View {
                     if let downloadError {
                         Text(downloadError).foregroundStyle(KuroDesign.errorTint)
                     }
+                    Text("To dictate in another language, choose it in Settings → Audio & Language.").foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .task(id: downloadTask == nil ? locale : nil) {
