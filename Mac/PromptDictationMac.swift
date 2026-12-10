@@ -44,7 +44,7 @@ struct PromptDictationMac: App {
                         }
                     }
                     Divider()
-                    Button("Clear History") { dictation.history.clear() }
+                    Button("Clear History") { dictation.history.clear(); announceForVoiceOver("Recent dictations cleared") }
                 }
             }
             Divider()
