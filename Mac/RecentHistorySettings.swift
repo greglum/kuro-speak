@@ -9,7 +9,7 @@ struct RecentHistorySettings: View {
         Section("Recent History") {
             HStack {
                 TextField("Search history", text: $search)
-                Button("Clear All", role: .destructive) { history.clear() }.disabled(history.entries.isEmpty)
+                Button("Clear All", role: .destructive) { history.clear(); announceForVoiceOver("Recent dictations cleared") }.disabled(history.entries.isEmpty)
                     .accessibilityLabel("Clear all history")
             }
             if filteredHistory.isEmpty {
@@ -34,7 +34,7 @@ struct RecentHistorySettings: View {
                 Spacer()
                 Button("Copy") { onCopy(entry.text) }
                     .accessibilityLabel("Copy dictation from \(summary)")
-                Button("Delete", role: .destructive) { history.remove(id: entry.id) }
+                Button("Delete", role: .destructive) { history.remove(id: entry.id); announceForVoiceOver("Dictation deleted") }
                     .accessibilityLabel("Delete dictation from \(summary)")
             }
             .font(.caption).foregroundStyle(.secondary)

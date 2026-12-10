@@ -79,6 +79,7 @@ struct DictionaryRulesSettings: View {
                         focusedField = nil
                     }
                     settings.dictionaryRules.removeAll { $0.id == id }
+                    announceForVoiceOver("Rule deleted")
                 } label: {
                     Image(systemName: "trash")
                 }

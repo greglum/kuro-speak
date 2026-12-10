@@ -146,6 +146,7 @@ final class MacDictation {
     func copyHistoryText(_ text: String) {
         let copied = ClipboardRestore.copyExplicit(text)
         if phase == .idle { applyExplicitCopy(copied, clearRecovery: false) }
+        else { announce(copied ? "History transcript copied" : "Could not copy the history transcript.") }
     }
     func discard() {
         guard phase == .idle, pendingText != nil else { return }

@@ -62,6 +62,11 @@ private final class ShortcutRecorderModel {
         }
     }
 
+    func cancel() {
+        stop()
+        if errorMessage == nil { announceForVoiceOver("Shortcut capture canceled") }
+    }
+
     func stopIfCapturing(in notification: Notification) {
         if let window, notification.object as? NSWindow === window { stop() }
     }
@@ -82,7 +87,7 @@ private final class ShortcutRecorderModel {
         if modifiers == 0 {
             switch Int(event.keyCode) {
             case kVK_Escape, kVK_Space, kVK_Return, kVK_ANSI_KeypadEnter:
-                stop()
+                cancel()
                 return
             default: break
             }
@@ -129,7 +134,7 @@ struct ShortcutRecorderField: View {
 
                 Button(recorder.isRecording ? "Cancel" : "Record") {
                     if recorder.isRecording {
-                        recorder.stop()
+                        recorder.cancel()
                     } else {
                         recorder.start(onCaptureChange: onCaptureChange, onChange: onChange)
                     }

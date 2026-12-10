@@ -117,7 +117,7 @@ struct OnboardingView: View {
                         Label("Access granted", systemImage: "checkmark.circle").foregroundStyle(KuroDesign.successTint)
                     case .notDetermined:
                         Text("Allow microphone access to dictate.")
-                        Button("Grant Access") { Task { await permissions.requestMicrophoneAccess() } }
+                        Button("Grant Access") { Task { await permissions.requestMicrophoneAccessAnnounced() } }
                             .accessibilityLabel("Grant Microphone access")
                     case .denied, .restricted:
                         Text(permissions.microphone == .denied ? "Access denied" : "Access restricted")
@@ -241,7 +241,10 @@ struct OnboardingView: View {
                 ProgressView("Downloading speech files…")
             } else {
                 ProgressView(isCancelling ? "Cancelling download…" : "Downloading speech files…", value: progress)
-                Button("Cancel", action: cancelDownload).disabled(isCancelling)
+                Button("Cancel") {
+                    guard downloadTask != nil else { return }
+                    cancelDownload(); announceForVoiceOver("Download cancellation requested")
+                }.disabled(isCancelling)
             }
         }
     }

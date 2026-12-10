@@ -80,6 +80,12 @@ enum ClipboardRestorePermissionState: Sendable, Equatable {
         return granted
     }
 
+    /// For the Settings and Setup Guide buttons, whose result is otherwise only shown.
+    func requestMicrophoneAccessAnnounced() async {
+        let granted = await requestMicrophoneAccess()
+        announceForVoiceOver(granted ? "Microphone access granted" : "Microphone access not granted")
+    }
+
     func promptAccessibilityAccess() {
         // The SDK imports the Objective-C prompt key as a mutable global.
         AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)

@@ -189,11 +189,17 @@ struct SettingsView: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
-                Button("Cancel") { cancelLocaleDownload() }
+                Button("Cancel") {
+                    guard downloadTask != nil, downloadingLocaleID == info.id else { return }
+                    cancelLocaleDownload(); announceForVoiceOver("Download cancellation requested")
+                }
                     .accessibilityLabel("Cancel \(info.displayName) download")
             } else {
                 if !isActive {
-                    Button("Use") { settings.localeIdentifier = info.id; activeCanonicalLocaleID = info.id }
+                    Button("Use") {
+                        settings.localeIdentifier = info.id; activeCanonicalLocaleID = info.id
+                        announceForVoiceOver("Dictation language set to \(info.displayName)")
+                    }
                         .accessibilityLabel("Use \(info.displayName)")
                 }
                 if info.isInstalled && !isActive {
@@ -267,7 +273,7 @@ struct SettingsView: View {
             Section("System Permissions") {
                 permissionRow("Microphone", state: micState) {
                     if permissions.microphone == .notDetermined {
-                        Button("Request") { Task { _ = await permissions.requestMicrophoneAccess() } }
+                        Button("Request") { Task { await permissions.requestMicrophoneAccessAnnounced() } }
                             .accessibilityLabel("Request Microphone access")
                     } else {
                         Button("Open Settings") { openSettings(permissions.openMicrophoneSettings()) }
