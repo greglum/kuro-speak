@@ -6,7 +6,12 @@ enum DictationError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .microphoneDenied: "Allow microphone access in Settings, then try again."
+        case .microphoneDenied:
+            #if os(macOS)
+            "Allow microphone access in System Settings, then try again."
+            #else
+            "Allow microphone access in Settings, then try again."
+            #endif
         case .microphoneUnavailable: "No microphone is available."
         case .microphoneInterrupted: "The microphone stopped. Start a new recording."
         case .modelUnavailable: "On-device transcription is unavailable for this language on this device."
