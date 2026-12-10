@@ -75,7 +75,7 @@ struct InsertionTarget {
 
     func insert(_ text: String, options: DeliveryOptions) -> Outcome {
         guard isStillFocused else { return .focusChanged }
-        if case .pasteOnly(true) = kind, text.contains("\n") || text.contains("\r") {
+        if case .pasteOnly(true) = kind, text.contains(where: \.isNewline) {  // "\r\n" is one Character, so match by property
             return .manualCopy
         }
 
@@ -151,6 +151,8 @@ struct InsertionTarget {
         }
 
         let count = clipboard.prepareForNewContents(with: .currentHostOnly)
+        // Keep auto-paste transcripts out of clipboard history managers. The marker goes first so no reader sees the text without it.
+        _ = clipboard.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
         let wroteString = clipboard.setString(text, forType: .string)
         guard clipboard.changeCount == count else { return .clipboardChanged }
         guard wroteString else {
@@ -161,8 +163,6 @@ struct InsertionTarget {
             }
             return .manualCopy
         }
-        // Keep programmatic auto-paste transcripts out of third-party clipboard history managers.
-        _ = clipboard.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
         let destinationMatches = isDestinationFocused()
         guard clipboard.changeCount == count else { return .clipboardChanged }
         guard destinationMatches else { return .clipboardOnly }

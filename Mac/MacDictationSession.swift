@@ -84,7 +84,7 @@ final class MacDictationSession {
         )
         let outcome = target?.insert(text, options: options) ?? .manualCopy
         let requiresManualPaste = outcome == .manualCopy && target?.kind == .pasteOnly(isTerminal: true)
-            && (text.contains("\n") || text.contains("\r"))
+            && text.contains(where: \.isNewline)
         // Secure Input makes the target check fail even though focus never moved.
         let secure = IsSecureEventInputEnabled()
         let blocked = secure ? secureInputMessage : "Destination changed."
