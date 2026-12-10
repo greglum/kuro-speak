@@ -93,7 +93,7 @@ final class MacDictationSession {
         case .pasteRequested: (InsertionTarget.willRestoreClipboard ? "Paste requested." : "Paste requested. Transcript is on the clipboard.", false, false, "Pasted")
         case .clipboardOnly: ("\(blocked) Transcript is on this Mac’s clipboard.", true, true, "Clipboard")
         case .focusChanged: ("\(blocked) Transcript ready to copy.", true, true, secure ? "Secure Input" : "Focus changed")
-        case .clipboardChanged: ("Clipboard changed while recording. Transcript ready to copy.", true, true, "Clipboard changed")
+        case .clipboardChanged: ("Clipboard changed during dictation. Transcript ready to copy.", true, true, "Clipboard changed")
         case .manualCopy: (requiresManualPaste ? terminalMultilineMessage : missingMessage, true, true, "Ready to copy")
         case .unconfirmed: ("Check the destination before copying the transcript.", true, true, "Unconfirmed")
         }
