@@ -133,6 +133,7 @@ struct InsertionTarget {
         postPaste: () -> Void = {}
     ) -> Outcome {
         let clipboard: NSPasteboard = pasteboard
+        let startChangeCount = clipboard.changeCount
         pendingRestoreTask?.cancel()
         pendingRestoreTask = nil
 
@@ -151,6 +152,8 @@ struct InsertionTarget {
         } else {
             nil
         }
+        // Reading the snapshot can take a while; a copy made meanwhile must not be cleared below.
+        guard clipboard.changeCount == startChangeCount else { return .clipboardChanged }
 
         let count = clipboard.prepareForNewContents(with: .currentHostOnly)
         // Keep auto-paste transcripts out of clipboard history managers. The marker goes first so no reader sees the text without it.

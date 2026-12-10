@@ -62,7 +62,7 @@ extension DictationKeyboard {
         case .recording:
             // Not announced: VoiceOver would speak into the live microphone.
             lastAnnouncement = nil
-            show("Recording…", button: "Finish", symbol: "stop.fill", canCancel: true, announce: false)
+            show("Recording… Stops after 3 minutes.", button: "Finish", symbol: "stop.fill", canCancel: true, announce: false)
         case .processing:
             show(status.message ?? "Transcribing…", button: "Working", enabled: false)
         case .result:
