@@ -180,7 +180,9 @@ final class MacDictationSession {
         try Task.checkCancellation()
         let text = await polishAndRewrite(
             raw, rules: settings.dictionaryRules, removeFillers: settings.removeFillers,
-            capitalizeSentences: settings.capitalizeSentences, aiCleanupEnabled: settings.experimentalAICleanupEnabled
+            capitalizeSentences: settings.capitalizeSentences,
+            // A shell command must arrive exactly as spoken, so terminals skip the model rewrite.
+            aiCleanupEnabled: settings.experimentalAICleanupEnabled && target?.kind != .pasteOnly(isTerminal: true)
         )
         try Task.checkCancellation()
         guard !text.isEmpty else { throw reason.emptyRecordingError }
