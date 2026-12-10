@@ -385,6 +385,8 @@ final class MobileDictation {
                 return false
             }
         }
+        // A keyboard killed mid-claim leaves its claimed file behind; do not wait for recovery to end.
+        if phase == .recovery { transport.sweepExpiredDeliveries() }
         if phase == .recovery, let last = lastDelivery, command?.completes(ticket: last.ticket, claim: last.claim) == true {
             clearResult()
         }
