@@ -98,6 +98,7 @@ private struct MobileDictationView: View {
                             recordingButton("Finish Recording", systemImage: "stop.circle") { dictation.stop() }
                             Button("Cancel Recording", role: .destructive) { dictation.cancelRecording() }
                                 .buttonStyle(.bordered)
+                            Text("Recording stops after 3 minutes.").font(.footnote).foregroundStyle(.secondary)
                         case .processing:
                             ProgressView("Transcribing…")
                             Button("Cancel Transcription", role: .destructive) { dictation.cancelTranscription() }
