@@ -4,6 +4,14 @@ import Foundation
 
 @MainActor
 final class MacDictationSession {
+    enum FinishReason {
+        case stopped, limit, interrupted
+
+        var emptyRecordingError: DictationError {
+            self == .interrupted ? .microphoneInterrupted : .emptyRecording
+        }
+    }
+
     struct DeliveryResult {
         let outcome: InsertionTarget.Outcome
         let text: String
@@ -150,16 +158,24 @@ final class MacDictationSession {
 
     func transcribeAndDeliver(
         finish: @escaping @MainActor () async throws -> String, target: InsertionTarget?,
-        settings: MacSettings, missingMessage: String
+        settings: MacSettings, missingMessage: String, reason: FinishReason
     ) async throws -> DeliveryResult {
-        let raw = try await finish()
+        let raw: String
+        do {
+            raw = try await finish()
+        } catch DictationError.emptyRecording {
+            throw reason.emptyRecordingError
+        }
         try Task.checkCancellation()
         let text = await polishAndRewrite(
             raw, rules: settings.dictionaryRules, removeFillers: settings.removeFillers,
             capitalizeSentences: settings.capitalizeSentences, aiCleanupEnabled: settings.experimentalAICleanupEnabled
         )
         try Task.checkCancellation()
-        guard !text.isEmpty else { throw DictationError.emptyRecording }
+        guard !text.isEmpty else { throw reason.emptyRecordingError }
+        if reason == .interrupted {
+            return Self.deliverText(text, to: nil, settings: settings, missingMessage: "Microphone interrupted. Transcript ready to copy.")
+        }
         return Self.deliverText(text, to: target, settings: settings, missingMessage: missingMessage)
     }
 

@@ -195,9 +195,9 @@ struct FixtureFailure: LocalizedError {
         try require(!DictationShortcut(keyCode: UInt32(kVK_Escape), carbonModifiers: 0).isValid, "Bare Escape must be invalid")
         try require(!DictationShortcut(keyCode: UInt32(kVK_Space), carbonModifiers: control | UInt32(alphaLock)).isValid, "Alpha lock must be invalid")
 
-        for (mode, milliseconds, expected) in [(DictationTriggerMode.hold, 249, false), (.hold, 250, true), (.toggle, 500, false)] {
-            try require(HoldReleasePolicy.shouldFinishOnRelease(mode: mode, heldFor: .milliseconds(milliseconds)) == expected,
-                        "Unexpected release decision for \(mode) at \(milliseconds) ms")
+        for (mode, releasedAt, expected) in [(DictationTriggerMode.hold, 30.249, false), (.hold, 30.25, true), (.toggle, 30.5, false)] {
+            try require(HoldReleasePolicy.shouldFinishOnRelease(mode: mode, pressedAt: 30, releasedAt: releasedAt) == expected,
+                        "Unexpected release decision for \(mode) at event time \(releasedAt)")
         }
     }
 
@@ -487,7 +487,7 @@ struct FixtureFailure: LocalizedError {
         )
         var invalidThrew = false
         do {
-            _ = try DictationHotKey(shortcut: DictationShortcut(keyCode: UInt32(kVK_Escape), carbonModifiers: 0), onPress: {})
+            _ = try DictationHotKey(shortcut: DictationShortcut(keyCode: UInt32(kVK_Escape), carbonModifiers: 0), onPress: { _ in })
         } catch {
             invalidThrew = true
         }

@@ -12,7 +12,7 @@ final class MacDictation {
         var target: InsertionTarget?
         var noTargetMsg: String?
         var trigger = Trigger.menu
-        var pressStart: ContinuousClock.Instant?
+        var pressStart: TimeInterval?
         var startedAt: ContinuousClock.Instant?
         var escapeOn = false
         var livePreviewText = ""
@@ -64,9 +64,7 @@ final class MacDictation {
 
     init() {
         history.setDiskPersistenceEnabled(settings.saveHistoryToDisk)
-        session.onAudioInterruption = { [weak self] in
-            if let self, isRecording { failRecording(DictationError.microphoneInterrupted.localizedDescription) }
-        }
+        session.onAudioInterruption = { [weak self] in self?.finish(.interrupted) }
         hud.configureActions(
             onStop: { [weak self] in self?.finish() }, onCancel: { [weak self] in self?.cancel() },
             onCopyRecovery: { [weak self] in self?.copy() }, onDiscardRecovery: { [weak self] in self?.discard() },
@@ -182,6 +180,7 @@ final class MacDictation {
                 ? MacDictationSession.noTargetMessage(accessibilityEnabled: accessibilityEnabled) : nil
             let attempt = UUID()
             phase = .preparing(attempt)
+            active.escapeOn = hotKey?.setEscapeCancelEnabled(true) ?? false
             active.livePreviewText = ""
             status = "Preparing microphone and speech model…"
             hud.update(.preparing(message: status))
@@ -222,12 +221,12 @@ final class MacDictation {
     private func makeHotKey(_ shortcut: DictationShortcut) throws -> DictationHotKey {
         try DictationHotKey(
             shortcut: shortcut,
-            onPress: { [weak self] in
+            onPress: { [weak self] time in
                 guard let self else { return }
-                active.pressStart = (phase == .idle && canStart) ? .now : nil
+                active.pressStart = canStart ? time : nil
                 toggle(from: .shortcut)
             },
-            onRelease: { [weak self] in self?.handleHotKeyRelease() },
+            onRelease: { [weak self] in self?.handleHotKeyRelease($0) },
             onEscape: { [weak self] in
                 guard let self, canCancel else { return }
                 cancel()
@@ -239,11 +238,11 @@ final class MacDictation {
         NSSound.beep()
         announce(status)
     }
-    private func handleHotKeyRelease() {
+    private func handleHotKeyRelease(_ time: TimeInterval) {
         let pressed = active.pressStart
         active.pressStart = nil
         guard let pressed else { return }
-        guard HoldReleasePolicy.shouldFinishOnRelease(mode: settings.triggerMode, heldFor: pressed.duration(to: .now)) else { return }
+        guard HoldReleasePolicy.shouldFinishOnRelease(mode: settings.triggerMode, pressedAt: pressed, releasedAt: time) else { return }
         if isRecording {
             finish()
         } else if case .preparing = phase {
@@ -275,6 +274,7 @@ final class MacDictation {
                     if let self, phase == .recording(id) { failRecording(error.localizedDescription) }
                 }
             )
+            guard isPreparing(id) else { return }
             tasks[.prep] = nil
             phase = .recording(id)
             active.startedAt = .now
@@ -288,7 +288,7 @@ final class MacDictation {
                     pushHUD()
                 }
             }
-            after(.limit, .seconds(180)) { $0.finish(atLimit: true) }
+            after(.limit, .seconds(180)) { $0.finish(.limit) }
         } catch {
             guard isPreparing(id) else { return }
             let src = active.trigger
@@ -298,7 +298,7 @@ final class MacDictation {
         }
     }
 
-    private func finish(atLimit: Bool = false) {
+    private func finish(_ reason: MacDictationSession.FinishReason = .stopped) {
         guard isRecording else { return }
         active.escapeOn = false
         hotKey?.setEscapeCancelEnabled(false)
@@ -308,19 +308,22 @@ final class MacDictation {
         let src = active.trigger
         guard let fn = session.stopCaptureAndTakeFinish() else {
             cancel(announcing: false)
-            signalFailure(DictationError.emptyRecording.localizedDescription, from: src)
+            signalFailure(reason.emptyRecordingError.localizedDescription, from: src)
             return
         }
         let id = UUID()
         phase = .processing(id)
         status = "Transcribing…"
         hud.update(.transcribing(message: status))
+        let atLimit = reason == .limit
         if atLimit, src == .shortcut { NSSound.beep() }
         announce((atLimit ? "Recording stopped at 3-minute limit." : status) + (session.inputNotice.map { " " + $0 } ?? ""))
-        tasks[.process] = Task { await deliver(fn, src, id) }
+        tasks[.process] = Task { await deliver(fn, src, id, reason: reason) }
     }
 
-    private func deliver(_ fn: @escaping @MainActor () async throws -> String, _ src: Trigger, _ id: UUID) async {
+    private func deliver(
+        _ fn: @escaping @MainActor () async throws -> String, _ src: Trigger, _ id: UUID, reason: MacDictationSession.FinishReason
+    ) async {
         defer {
             if phase == .processing(id) {
                 tasks[.process] = nil
@@ -333,7 +336,7 @@ final class MacDictation {
         do {
             let result = try await session.transcribeAndDeliver(
                 finish: fn, target: active.target, settings: settings,
-                missingMessage: active.noTargetMsg ?? "Transcript ready to copy"
+                missingMessage: active.noTargetMsg ?? "Transcript ready to copy", reason: reason
             )
             guard isProcessing(id) else { return }
             let shouldBeep = result.outcome == .manualCopy ? (src == .shortcut && active.target != nil) : (src == .shortcut && result.beep)
@@ -376,7 +379,6 @@ final class MacDictation {
     }
     private func resetSession(trackCleanup: Bool = true) {
         cancelTasks(.prep, .limit, .process, .hud)
-        active.escapeOn = false
         hotKey?.setEscapeCancelEnabled(false)
         if trackCleanup { session.cancelActive() } else { session.tearDown() }
         active = ActiveContext()

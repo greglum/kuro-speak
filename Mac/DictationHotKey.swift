@@ -129,10 +129,10 @@ enum DictationTriggerMode: String, Sendable, Codable, Equatable, CaseIterable {
 }
 
 struct HoldReleasePolicy: Sendable {
-    static let minimumHoldDuration: Duration = .milliseconds(250)
+    private static let minimumHoldSeconds: TimeInterval = 0.25
 
-    static func shouldFinishOnRelease(mode: DictationTriggerMode, heldFor: Duration) -> Bool {
-        mode == .hold && heldFor >= minimumHoldDuration
+    static func shouldFinishOnRelease(mode: DictationTriggerMode, pressedAt: TimeInterval, releasedAt: TimeInterval) -> Bool {
+        mode == .hold && releasedAt - pressedAt >= minimumHoldSeconds
     }
 }
 
@@ -146,16 +146,16 @@ final class DictationHotKey {
     private var escapeRegistration: EventHotKeyRef?
     private var handler: EventHandlerRef?
     private var shortcut: DictationShortcut
-    private let onPress: @MainActor () -> Void
-    private let onRelease: (@MainActor () -> Void)?
+    private let onPress: @MainActor (EventTime) -> Void
+    private let onRelease: (@MainActor (EventTime) -> Void)?
     private let onEscape: (@MainActor () -> Void)?
 
     var isRegistered: Bool { registration != nil }
 
     init(
         shortcut: DictationShortcut = .defaultShortcut,
-        onPress: @escaping @MainActor () -> Void,
-        onRelease: (@MainActor () -> Void)? = nil,
+        onPress: @escaping @MainActor (EventTime) -> Void,
+        onRelease: (@MainActor (EventTime) -> Void)? = nil,
         onEscape: (@MainActor () -> Void)? = nil
     ) throws {
         self.shortcut = shortcut
@@ -188,8 +188,9 @@ final class DictationHotKey {
                 let key = Unmanaged<DictationHotKey>.fromOpaque(context).takeUnretainedValue()
                 MainActor.assumeIsolated {
                     if hotKeyID.id == DictationHotKey.primaryID {
-                        if kind == UInt32(kEventHotKeyPressed) { key.onPress() }
-                        else if kind == UInt32(kEventHotKeyReleased) { key.onRelease?() }
+                        let time = GetEventTime(event)
+                        if kind == UInt32(kEventHotKeyPressed) { key.onPress(time) }
+                        else if kind == UInt32(kEventHotKeyReleased) { key.onRelease?(time) }
                     } else if hotKeyID.id == DictationHotKey.escapeID, kind == UInt32(kEventHotKeyPressed) {
                         key.onEscape?()
                     }
