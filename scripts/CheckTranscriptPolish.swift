@@ -87,8 +87,9 @@ func runTranscriptPolishChecks() throws {
                "Use a tool, e.g. the linter. Apples vs. oranges. Mail greg@example.com. greg@example.com works.", options: capitals)
     try expect("apples versus oranges. thanks see you", "Apples vs. oranges. Thanks. See you", options: .init(
         rules: [.init(trigger: "versus", replacement: "vs."), .init(trigger: "thanks", replacement: "Thanks.")], capitalizeSentences: true))
-    try expect("follow @maria and maria on #nyc", "follow @maria and María on #nyc", options: .init(
-        rules: [.init(trigger: "maria", replacement: "María"), .init(trigger: "nyc", replacement: "New York City")]))
+    try expect("follow @maria and maria on #nyc and #2fa, issue #1", "follow @maria and María on #nyc and #2fa, issue #one", options: .init(rules: [
+        .init(trigger: "maria", replacement: "María"), .init(trigger: "nyc", replacement: "New York City"),
+        .init(trigger: "2fa", replacement: "two-factor"), .init(trigger: "1", replacement: "one")]))
     try expect("support mail support@example.com", "help mail support@example.com", options: .init(rules: [.init(trigger: "support", replacement: "help")]))
     try expect("mail o'connor@example.com", "mail o'connor@example.com", options: .init(rules: [.init(trigger: "o'connor", replacement: "editor")]))
     try expect("mail o’connor@example.com", "mail o’connor@example.com", options: .init(rules: [.init(trigger: "o’connor", replacement: "editor")]))
