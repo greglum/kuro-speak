@@ -155,9 +155,11 @@ extension DictationKeyboard {
     /// A selection, a cursor inside a word, an address field, or no readable text leaves the transcript as is.
     private func needsLeadingSpace(before text: String) -> Bool {
         let proxy = textDocumentProxy
-        guard let previous = proxy.documentContextBeforeInput?.last, let first = text.first,
+        guard let context = proxy.documentContextBeforeInput, let previous = context.last, let first = text.first,
               proxy.selectedText?.isEmpty ?? true, proxy.keyboardType != .URL, proxy.keyboardType != .emailAddress,
               proxy.documentContextAfterInput?.first.map({ $0.isLetter || $0.isNumber }) != true else { return false }
+        // "$12." then "50 per person" is one number, not a new sentence.
+        if ".,".contains(previous), first.isNumber, context.dropLast().last?.isNumber == true { return false }
         return (previous.isLetter || previous.isNumber || ".,;!?)]”".contains(previous))
             && (first.isLetter || first.isNumber || "\"“([".contains(first))
     }
