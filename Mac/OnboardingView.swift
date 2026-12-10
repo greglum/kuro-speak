@@ -178,6 +178,7 @@ struct OnboardingView: View {
                         let status = await SpeechAssets.status(for: checkedLocale)
                         guard !Task.isCancelled, downloadTask == nil, checkedLocale == locale else { return }
                         assetState = status
+                        if case .installed = status { downloadError = nil }
                         guard case .downloading = status else { return }
                         do { try await Task.sleep(for: .seconds(1)) }
                         catch { return }
