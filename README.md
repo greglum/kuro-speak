@@ -16,7 +16,7 @@ Open **Settings** from the menu bar with **⌘,**. Use **General** to change the
 
 - **Microphone** enables recording. **Accessibility** lets Kuro Speak check the destination and insert text across apps. You can record and copy without Accessibility. Secure Input can block the shortcut and prevents automatic insertion into a protected target.
 - **Clipboard Restore** is optional. Paste fallback uses the local clipboard. Restore is enabled by default with a 500 ms delay, adjustable from 200 to 2000 ms in **History & Privacy**. It skips snapshots that need a permission prompt or contain protected or unsupported data, and restores only if the clipboard still holds the app's write. Use an explicit **Copy** action when you want the transcript on the clipboard.
-- Mac audio streams in memory. Transcription and optional model cleanup stay on-device. Recent Mac transcripts stay in memory by default. Turn on **Save history across restarts** to keep them on disk. Turning it off deletes the saved history file. The iOS companion uses temporary audio files and keeps no saved history.
+- Mac audio streams in memory. Transcription and optional model cleanup stay on-device. Recent Mac transcripts stay in memory by default. Turn on **Save history across restarts** to keep them on disk. Turning it off deletes the saved history, or blanks the file if deletion fails. The iOS companion uses temporary audio files and keeps no saved history.
 
 ## Build and verify
 
