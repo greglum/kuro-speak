@@ -108,6 +108,10 @@ if [ -d "$shelfwake_bin/Modules" ] && [ -e "$shelfwake_bin/Modules/Kuroform.swif
 else
     shelfwake_mod_dir="$shelfwake_bin"
 fi
+# Older SwiftPM (Xcode 26) builds no library for an automatic product, so archive the target's objects.
+if [ ! -f "$shelfwake_bin/libKuroform.a" ] && [ ! -f "$shelfwake_bin/Kuroform.o" ] && [ -d "$shelfwake_bin/Kuroform.build" ]; then
+    libtool -static -o "$shelfwake_bin/libKuroform.a" "$shelfwake_bin"/Kuroform.build/*.o
+fi
 
 if [ -f "$shelfwake_bin/libKuroform.a" ]; then
     shelfwake_link="$shelfwake_bin/libKuroform.a"
