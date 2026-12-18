@@ -1,6 +1,6 @@
 import Foundation
 import ServiceManagement
-import Shelfwake
+import Kuroform
 import SwiftUI
 
 private enum SettingsSection: String, CaseIterable, Identifiable {
@@ -63,7 +63,7 @@ struct SettingsView: View {
             detailContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .shelfwakeTint()
+        .kuroformTint()
         .frame(minWidth: 680, minHeight: 460)
         .onAppear { loginStatus = settings.launchAtLoginStatus; permissions.startMonitoring() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

@@ -13,8 +13,9 @@ TOP_LEVEL_KEYS = {"name", "options", "settings", "packages", "targets", "schemes
 # Target keys that add build steps or unscanned build settings.
 FORBIDDEN_TARGET_KEYS = {"configFiles", "preBuildScripts", "postCompileScripts", "postBuildScripts", "buildRules", "buildToolPlugins"}
 SHELFWAKE_URL = "https://github.com/greglum/shelfwake.git"
-PACKAGE_KEYS = {"url", "from"}
-DEPENDENCY_KEYS = {"package", "target", "embed"}
+# exactVersion pins Shelfwake so a new tag cannot change a clean build.
+PACKAGE_KEYS = {"url", "exactVersion"}
+DEPENDENCY_KEYS = {"package", "target", "embed", "product"}
 
 
 def check(group, fail):
@@ -210,6 +211,8 @@ end
             not isinstance(shelfwake, dict) or shelfwake.get("url") != SHELFWAKE_URL or not set(shelfwake) <= PACKAGE_KEYS))
     ):
         fail(yaml_path, line, f"packages must contain only Shelfwake from {SHELFWAKE_URL} with keys {sorted(PACKAGE_KEYS)} (PACKAGE_KEYS in scripts/check_project_config.py)")
+    if isinstance(shelfwake, dict) and "exactVersion" not in shelfwake:
+        fail(yaml_path, line, "packages/Shelfwake must pin a release with exactVersion")
     # Scheme actions (top-level or per target) and generator commands run scripts too.
     for path in sorted(key_lines):
         if path.rsplit("/", 1)[-1] in ("preActions", "postActions", "preGenCommand", "postGenCommand"):
@@ -230,6 +233,7 @@ end
         deps, line = project_value(f"targets/{name}/dependencies")
         for dep in deps if isinstance(deps, list) else [] if deps is None else [deps]:
             if (not isinstance(dep, dict) or not set(dep) <= DEPENDENCY_KEYS or {"package", "target"} <= set(dep)
+                    or ("product" in dep and dep != {"package": "Shelfwake", "product": "Kuroform"})
                     or not (dep.get("package") == "Shelfwake" or dep.get("target") in targets)):
                 fail(yaml_path, line, f"targets/{name}/dependencies entry {dep!r} must be package Shelfwake or a project target, with keys {sorted(DEPENDENCY_KEYS)} (DEPENDENCY_KEYS in scripts/check_project_config.py)")
     for rel_dir in SCANNED_DIRS:

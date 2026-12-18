@@ -99,30 +99,30 @@ fi
 
 swift build --package-path "$shelfwake_dir" \
     --scratch-path "$scratch/shelfwake-build" \
-    --product Shelfwake >/dev/null
+    --product Kuroform >/dev/null
 shelfwake_bin=$(swift build --show-bin-path --package-path "$shelfwake_dir" \
     --scratch-path "$scratch/shelfwake-build")
 
-if [ -d "$shelfwake_bin/Modules" ] && [ -e "$shelfwake_bin/Modules/Shelfwake.swiftmodule" ]; then
+if [ -d "$shelfwake_bin/Modules" ] && [ -e "$shelfwake_bin/Modules/Kuroform.swiftmodule" ]; then
     shelfwake_mod_dir="$shelfwake_bin/Modules"
 else
     shelfwake_mod_dir="$shelfwake_bin"
 fi
 
-if [ -f "$shelfwake_bin/libShelfwake.a" ]; then
-    shelfwake_link="$shelfwake_bin/libShelfwake.a"
-elif [ -f "$shelfwake_bin/Shelfwake.o" ]; then
-    shelfwake_link="$shelfwake_bin/Shelfwake.o"
+if [ -f "$shelfwake_bin/libKuroform.a" ]; then
+    shelfwake_link="$shelfwake_bin/libKuroform.a"
+elif [ -f "$shelfwake_bin/Kuroform.o" ]; then
+    shelfwake_link="$shelfwake_bin/Kuroform.o"
 else
-    echo "Shelfwake compiled binary not found in $shelfwake_bin" >&2
+    echo "Kuroform compiled binary not found in $shelfwake_bin" >&2
     exit 1
 fi
 
-if [ ! -d "$shelfwake_bin/Shelfwake_Shelfwake.bundle" ]; then
-    echo "Shelfwake resource bundle not found in $shelfwake_bin" >&2
+if [ ! -d "$shelfwake_bin/Kuroform_Kuroform.bundle" ]; then
+    echo "Kuroform resource bundle not found in $shelfwake_bin" >&2
     exit 1
 fi
-cp -R "$shelfwake_bin/Shelfwake_Shelfwake.bundle" "$scratch/"
+cp -R "$shelfwake_bin/Kuroform_Kuroform.bundle" "$scratch/"
 
 xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
     -target arm64-apple-macosx26.0 -swift-version 6 -parse-as-library -warnings-as-errors \

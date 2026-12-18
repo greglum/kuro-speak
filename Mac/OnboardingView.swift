@@ -1,4 +1,4 @@
-import Shelfwake
+import Kuroform
 import SwiftUI
 
 @MainActor
@@ -83,7 +83,7 @@ struct OnboardingView: View {
                 }
             }
         }
-        .shelfwakeTint()
+        .kuroformTint()
         .padding(24)
         .frame(width: Self.windowSize.width, height: Self.windowSize.height)
         .onAppear { permissions.startMonitoring() }
