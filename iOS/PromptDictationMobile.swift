@@ -1,5 +1,5 @@
 import AVFoundation
-import Shelfwake
+import Kuroform
 import SwiftUI
 import UIKit
 
@@ -26,7 +26,7 @@ private struct MobileDictationView: View {
     ) -> some View {
         Button(action: action) {
             Label(title, systemImage: systemImage)
-                .foregroundStyle(Color.shelfwake.primaryForeground)
+                .foregroundStyle(Color.kuroform.primaryForeground)
                 .frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent)
@@ -70,7 +70,7 @@ private struct MobileDictationView: View {
                     } else if dictation.isActive {
                         Label("Microphone active", systemImage: "mic.fill")
                             .font(.headline)
-                            .foregroundStyle(Color.shelfwake.success)
+                            .foregroundStyle(Color.kuroform.success)
                         Text("Dictate here or switch to the Kuro Speak keyboard in another app. The microphone stays on while this session is active. An idle session ends after 5 minutes.")
                             .foregroundStyle(.secondary)
                     } else if dictation.canStartSession {
@@ -184,7 +184,7 @@ private struct MobileDictationView: View {
                 if active { announce("Microphone active") }
             }
         }
-        .shelfwakeTint()
+        .kuroformTint()
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification).receive(on: DispatchQueue.main)) { event in
             guard event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ==
                 AVAudioSession.InterruptionType.began.rawValue else { return }

@@ -12,7 +12,7 @@ settings:
 packages:
   Shelfwake:
     url: https://github.com/greglum/shelfwake.git
-    from: 0.1.0
+    exactVersion: 0.3.0
 targets:
   PromptDictationMac:
     type: application
@@ -24,6 +24,7 @@ targets:
       - Shared/TranscriptPolish.swift
     dependencies:
       - package: Shelfwake
+        product: Kuroform
     settings:
       base:
         PRODUCT_NAME: Kuro Speak
@@ -45,6 +46,7 @@ targets:
       - target: PromptDictationKeyboard
         embed: true
       - package: Shelfwake
+        product: Kuroform
     entitlements:
       path: Configuration/Mobile.entitlements
       properties:

@@ -2,6 +2,19 @@
 
 Kuro Speak 1.0.0 is a menu bar dictation app for macOS 26 Tahoe. It also includes an iOS 26 companion app and keyboard. Speech recognition runs on the device. Apple may download speech files for the selected language before the first recording.
 
+## Install on your Mac
+
+There is no signed download yet, so build from source. You need an Apple silicon Mac on macOS 26, Xcode with the macOS 26 SDK (tested with Xcode 27.3), and XcodeGen (`brew install xcodegen`). Open Xcode once to finish setup, then select it in **Xcode > Settings > Locations > Command Line Tools**.
+
+```sh
+git clone https://github.com/greglum/kuro-speak.git
+cd kuro-speak
+sh scripts/build-mac-app.sh
+open "build/Kuro Speak.app"
+```
+
+The script builds a Release copy signed ad hoc at `build/Kuro Speak.app`. Drag it to Applications to keep it. It runs in the menu bar, with no Dock icon. Setup Guide opens on first launch. After a rebuild, remove Kuro Speak from **Privacy & Security > Accessibility** and add it again.
+
 ## Dictate on Mac
 
 1. Open **Setup Guide** from the menu bar. Its three steps cover permissions and privacy, language and shortcut preferences, and a practice field.
@@ -15,30 +28,31 @@ Open **Settings** from the menu bar with **⌘,**. Use **General** to change the
 ## Permissions and privacy
 
 - **Microphone** enables recording. **Accessibility** lets Kuro Speak check the destination and insert text across apps. You can record and copy without Accessibility. Secure Input can block the shortcut and prevents automatic insertion into a protected target.
-- **Clipboard Restore** is optional. Paste fallback uses the local clipboard. Restore is enabled by default with a 500 ms delay, adjustable from 200 to 2000 ms in **History & Privacy**. It skips snapshots that need a permission prompt or contain protected or unsupported data, and restores only if the clipboard still holds the app's write. Use an explicit **Copy** action when you want the transcript on the clipboard.
-- Mac audio streams in memory. Transcription and optional model cleanup stay on-device. Recent Mac transcripts stay in memory by default. Turn on **Save history across restarts** to keep them on disk. Turning it off deletes the saved history, or blanks the file if deletion fails. The iOS companion uses temporary audio files and keeps no saved history.
+- **Clipboard Restore**, on by default, puts your clipboard back 500 ms after a paste (200 to 2000 ms in **History & Privacy**). It skips protected or unsupported data and any newer clipboard write. Use **Copy** to keep a transcript on the clipboard.
+- Audio, transcription, and optional cleanup stay on the device. Recent Mac transcripts stay in memory unless you turn on **Save history across restarts**; turning it off deletes the file. The iOS companion uses temporary audio files and keeps no history.
 
 ## Build and verify
 
-Use Xcode with the macOS 26 and iOS 26 SDKs, Python 3, and XcodeGen (`brew install xcodegen`). Run from the repository root.
+The full check also needs the iOS 26 platform in Xcode and Python 3.
 
 ```sh
 sh scripts/verify.sh --offline
-sh scripts/verify.sh
 ```
 
-Both commands generate the Xcode project, build the Mac app and the iOS app with its keyboard for simulator and device targets without signing, and run source checks and fixtures. The full run adds the on-device English speech fixture and may download Apple's speech files.
+It builds all targets without signing and runs the source, privacy, and fixture checks. Without `--offline` it also transcribes a spoken sentence on the device, which may download Apple's speech files.
 
 ## Set up the iPhone keyboard
 
-Generate the project with `xcodegen generate --spec project.yml`. For a different Apple team, use unique bundle IDs and the same App Group for `PromptDictationMobile` and `PromptDictationKeyboard` in `project.yml` and `Shared/KeyboardSession.swift`. Provision both targets for that group, sign them with your development team, and run the mobile scheme on a connected iPhone.
+The iPhone app and keyboard have not yet been tested on a signed device. Use your own bundle IDs and one App Group for `PromptDictationMobile` and `PromptDictationKeyboard` in `project.yml` and `Shared/KeyboardSession.swift`. Sign both targets and run the mobile scheme on a connected iPhone.
 
-In **Settings > General > Keyboard > Keyboards**, add **Kuro Speak** and turn on **Allow Full Access** for local sharing with the companion. In the app, tap **Start Keyboard Session**. Switch to the Kuro Speak keyboard in a text field to dictate and insert. The companion holds the mic until you end the session, it expires, or audio is interrupted. Use **Text & Dictionary** in the companion app to configure local filler removal, capitalization, and custom rules.
+In **Settings > General > Keyboard > Keyboards**, add **Kuro Speak** and turn on **Allow Full Access** for local sharing with the companion. In the app, tap **Start Keyboard Session**. Switch to the Kuro Speak keyboard in a text field to dictate and insert. The companion holds the mic until you end the session, it expires, or audio is interrupted. **Text & Dictionary** in the companion sets filler removal, capitalization, and custom rules.
 
 ## Manual smoke checks
 
-- On Mac, dictate into a focused field with Accessibility enabled. Change focus on a second recording and check that the new field stays untouched. Focus the intended field and try **Retry**. Check **Copy** and **Escape** on separate recordings.
-- In a terminal draft, try a single-line dictation and a multiline snippet. Check that the first pastes without submitting and the second is available to copy. Try clipboard restore with plain text and then with a newer clipboard write made during the restore delay.
-- On a signed iPhone build, dictate and insert in another app. End the keyboard session in Kuro Speak and check that the orange mic indicator clears. At an Accessibility Dynamic Type size, check the keyboard with the globe key shown and hidden for overlap or clipping in the Space and Return row.
+- On Mac, dictate into a focused field. Change focus during a second recording and check that the new field stays untouched, then try **Retry**. Check **Copy** and **Escape**.
+- In a terminal, check that single-line text pastes without submitting and a multiline snippet is offered to copy. Check that clipboard restore skips a newer clipboard write.
+- On a signed iPhone, insert in another app, end the session, and check that the orange mic indicator clears. Check the keyboard at an Accessibility text size.
 
-See [Design](DESIGN.md) and [Developer handoff](HANDOFF.md).
+## License
+
+MIT. See [LICENSE](LICENSE). The Kuroform dependency is also MIT. See [Design](DESIGN.md) and [Developer handoff](HANDOFF.md).

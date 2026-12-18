@@ -1,6 +1,6 @@
 # Kuro Speak Desktop 1.0 handoff
 
-Version 1.0.0 uses Swift 6 and the `Shelfwake` package (`project.yml`) for `PromptDictationMac` (macOS 26) and `PromptDictationMobile` with `PromptDictationKeyboard` (iOS 26).
+Swift 6, Kuroform, macOS and iOS 26.
 
 ## Desktop flow
 
@@ -9,7 +9,7 @@ Version 1.0.0 uses Swift 6 and the `Shelfwake` package (`project.yml`) for `Prom
 - `Mac/MacAudioCapture.swift` runs the engine, streams copied PCM buffers, and measures input level. `Mac/AudioInputDevices.swift` lists inputs and resolves device UIDs.
 - `Mac/InsertionTarget.swift` rechecks PID, window, field, and target kind, including selection for direct Accessibility (AX) insertion. It uses AX if possible, else Cmd-V (single-line in terminals). `Mac/ClipboardRestore.swift` handles snapshots, restore, and copy. `Mac/ExplicitCopyDecision.swift` sets copy feedback.
 - `Mac/MacSettings.swift` stores preferences under `kuroSpeak.*` in `UserDefaults`, including dictionary rules, and manages launch at login. `Mac/DictationHistory.swift` owns recent transcripts. `Mac/TranscriptRewriter.swift` runs optional punctuation and casing cleanup after deterministic polish, skipped for terminals.
-- `Mac/PermissionStatus.swift` monitors permissions and Secure Input. `Mac/WindowHost.swift` hosts `Mac/SettingsView.swift`, `Mac/RecentHistorySettings.swift`, and `Mac/DictionaryRulesSettings.swift`; `Mac/ShortcutRecorderField.swift` captures shortcuts; the Setup Guide is `Mac/OnboardingView.swift`. `Mac/DictationHUD.swift` owns the non-activating panel. `Mac/DesignTokens.swift` adapts `Color.shelfwake` tokens.
+- `Mac/PermissionStatus.swift` monitors permissions and Secure Input. `Mac/WindowHost.swift` hosts `Mac/SettingsView.swift`, `Mac/RecentHistorySettings.swift`, and `Mac/DictionaryRulesSettings.swift`; `Mac/ShortcutRecorderField.swift` captures shortcuts; the Setup Guide is `Mac/OnboardingView.swift`. `Mac/DictationHUD.swift` owns the non-activating panel. `Mac/DesignTokens.swift` adapts `Color.kuroform` tokens.
 
 ## Shared code and iOS
 
@@ -30,7 +30,7 @@ Version 1.0.0 uses Swift 6 and the `Shelfwake` package (`project.yml`) for `Prom
 - `python3 -B scripts/check-config-and-privacy.py .` checks App Group and target configuration via `scripts/check_project_config.py`, generated metadata when present, clipboard privacy, forbidden APIs, and source and Markdown limits.
 - `sh scripts/check-local-speech.sh --offline` runs `scripts/check-config-and-privacy.py`, `scripts/check_privacy_gate_tests.py`, both SIL checks, `scripts/CheckMacDesktop.swift`, `scripts/CheckRewriteGuard.swift`, and `scripts/CheckMacClipboard.swift` (settings, tokens, downmix, history, shortcut, rewrite, pasteboard, HUD, windows, permissions, recovery), and the offline cases in `scripts/CheckLocalSpeech.swift` (recording cleanup, keyboard transport, companion preferences). It also runs `scripts/CheckTranscriptPolish.swift`.
 - `sh scripts/verify.sh --offline` checks shell syntax, generates the project, builds unsigned Mac, iOS simulator, and generic iOS device targets, then runs the offline checks above. `sh scripts/verify.sh` adds speech asset preparation, empty and silent audio checks, and transcription of a synthetic English sentence.
-- `.github/workflows/build.yml` generates the project and runs the three unsigned builds on macOS 26 for pushes to main and pull requests. The local scripts cover the privacy gate and fixtures.
+- `.github/workflows/build.yml` runs `scripts/verify.sh --offline` and `scripts/build-mac-app.sh` (ad-hoc Release app at `build/Kuro Speak.app`) on macOS 26 for pushes to main and pull requests. `project.yml` pins Kuroform with `exactVersion`.
 
 ## Next milestone
 
