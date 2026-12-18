@@ -25,6 +25,6 @@ jobs:
       - name: Show Xcode version
         run: xcodebuild -version
       - name: Build all targets and run offline checks
-        run: sh scripts/verify.sh --offline
+        run: sh scripts/verify.sh
       - name: Build the Mac app from the README
         run: sh scripts/build-mac-app.sh
