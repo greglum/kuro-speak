@@ -4,7 +4,7 @@ Kuro Speak 1.0.0 is a menu bar dictation app for macOS 26 Tahoe. It also include
 
 ## Install on your Mac
 
-There is no signed download yet, so build it from source. You need an Apple silicon Mac on macOS 26, Xcode with the macOS 26 SDK (tested with Xcode 27.3), and XcodeGen (`brew install xcodegen`).
+There is no signed download yet, so build from source. You need an Apple silicon Mac on macOS 26, Xcode with the macOS 26 SDK (tested with Xcode 27.3), and XcodeGen (`brew install xcodegen`). Open Xcode once to finish setup, then select it in **Xcode > Settings > Locations > Command Line Tools**.
 
 ```sh
 git clone https://github.com/greglum/kuro-speak.git
@@ -13,7 +13,7 @@ sh scripts/build-mac-app.sh
 open "build/Kuro Speak.app"
 ```
 
-The script builds a Release copy signed ad hoc at `build/Kuro Speak.app`. Drag it to Applications to keep it. It has no Dock icon: look for it in the menu bar. Setup Guide opens on first launch. After a rebuild, remove Kuro Speak from **Privacy & Security > Accessibility** and add it again.
+The script builds a Release copy signed ad hoc at `build/Kuro Speak.app`. Drag it to Applications to keep it. It runs in the menu bar, with no Dock icon. Setup Guide opens on first launch. After a rebuild, remove Kuro Speak from **Privacy & Security > Accessibility** and add it again.
 
 ## Dictate on Mac
 
@@ -39,7 +39,7 @@ The full check also needs the iOS 26 platform in Xcode and Python 3.
 sh scripts/verify.sh --offline
 ```
 
-It builds the Mac app and the iOS app with its keyboard without signing, then runs the source, privacy, and fixture checks. Without `--offline` it also transcribes a spoken English sentence on the device and may download Apple's speech files. Both forms fetch the Kuroform package from GitHub.
+It builds all targets without signing and runs the source, privacy, and fixture checks. Without `--offline` it also transcribes a spoken sentence on the device, which may download Apple's speech files.
 
 ## Set up the iPhone keyboard
 
