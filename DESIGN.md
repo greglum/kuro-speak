@@ -19,7 +19,7 @@ Delivered and error messages hide after 1.6 s and 4 s, respectively. Recovery di
 
 ## Tokens and system preferences
 
-`KuroDesign` in `Mac/DesignTokens.swift` defines spacing in points (`xs` 4, `sm` 8, `md` 12, `lg` 16) and the corner radius (`pill` 22). HUD text and borders use system colors. Status and focus colors come from Kuroform Oceanic. Settings, Setup Guide, and the iOS companion use `.kuroformTint()` with native forms, navigation, and Liquid Glass. Kuroform colors adapt to light, dark, and Increase Contrast.
+`KuroDesign` in `Mac/DesignTokens.swift` defines spacing in points (`xs` 4, `sm` 8, `md` 12, `lg` 16) and the corner radius (`pill` 22). HUD text and borders use system colors. Status and focus colors come from Kurofoam Oceanic. Settings, Setup Guide, and the iOS companion use `.kurofoamTint()` with native forms, navigation, and Liquid Glass. Kurofoam colors adapt to light, dark, and Increase Contrast.
 
 | Token | Light | Dark | High contrast light | High contrast dark |
 | --- | --- | --- | --- | --- |
@@ -31,7 +31,7 @@ Delivered and error messages hide after 1.6 s and 4 s, respectively. Recovery di
 
 The darker light warning tint targets WCAG AA text contrast on translucent light surfaces. Check the timer against the rendered background when changing the tint or material.
 
-- **Recording LED.** `recordingTint` is a Kuroform exception for the HUD's live mic dot and level meter. The familiar red signal shows the mic is recording. The Finish button and errors use Kuroform's danger color.
+- **Recording LED.** `recordingTint` is a Kurofoam exception for the HUD's live mic dot and level meter. The familiar red signal shows the mic is recording. The Finish button and errors use Kurofoam's danger color.
 - **iOS companion.** The native form gives the current session or recording action one prominent Oceanic button. Cancel and End Keyboard Session stay secondary. Transcript results and recovery have their own section.
 - **Material.** The HUD uses regular `.glassEffect` on a rounded pill, with `.glass` and `.glassProminent` buttons. Reduce Transparency switches the HUD to `.windowBackgroundColor` with a one-point hairline and changes the buttons to `.bordered` and `.borderedProminent`.
 - **Motion.** The panel enters in 0.16 s, state crossfades take 0.12 s, and the level meter responds in 0.08 s. Reduce Motion swaps states immediately and uses fixed-height bars whose lit count follows the input level. There is no continuous idle shimmer.

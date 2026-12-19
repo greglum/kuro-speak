@@ -77,10 +77,13 @@ xcrun swiftc -swift-version 6 -parse-as-library -wmo -module-name MacAudioCheck 
 check_tap_isolation "$scratch/mac-audio.sil" "// closure #1 in MacAudioCapture.makeTapBlock(for:)" 1
 echo "Mac audio tap isolation check passed"
 
-locate_shelfwake() {
+locate_kurofoam() {
     for candidate in \
+        "${KUROFOAM_PATH:-}" \
         "${SHELFWAKE_PATH:-}" \
+        "$project_dir/DerivedData/SourcePackages/checkouts/kurofoam" \
         "$project_dir/DerivedData/SourcePackages/checkouts/shelfwake" \
+        "$project_dir/../kurofoam" \
         "$project_dir/../shelfwake"
     do
         if [ -n "$candidate" ] && [ -f "$candidate/Package.swift" ]; then
@@ -91,46 +94,46 @@ locate_shelfwake() {
     return 1
 }
 
-shelfwake_dir=$(locate_shelfwake || true)
-if [ -z "$shelfwake_dir" ]; then
-    echo "Shelfwake Swift package checkout not found; run scripts/verify.sh --offline or set SHELFWAKE_PATH" >&2
+kurofoam_dir=$(locate_kurofoam || true)
+if [ -z "$kurofoam_dir" ]; then
+    echo "Kurofoam Swift package checkout not found; run scripts/verify.sh --offline or set KUROFOAM_PATH" >&2
     exit 1
 fi
 
-swift build --package-path "$shelfwake_dir" \
-    --scratch-path "$scratch/shelfwake-build" \
-    --product Kuroform >/dev/null
-shelfwake_bin=$(swift build --show-bin-path --package-path "$shelfwake_dir" \
-    --scratch-path "$scratch/shelfwake-build")
+swift build --package-path "$kurofoam_dir" \
+    --scratch-path "$scratch/kurofoam-build" \
+    --product Kurofoam >/dev/null
+kurofoam_bin=$(swift build --show-bin-path --package-path "$kurofoam_dir" \
+    --scratch-path "$scratch/kurofoam-build")
 
-if [ -d "$shelfwake_bin/Modules" ] && [ -e "$shelfwake_bin/Modules/Kuroform.swiftmodule" ]; then
-    shelfwake_mod_dir="$shelfwake_bin/Modules"
+if [ -d "$kurofoam_bin/Modules" ] && [ -e "$kurofoam_bin/Modules/Kurofoam.swiftmodule" ]; then
+    kurofoam_mod_dir="$kurofoam_bin/Modules"
 else
-    shelfwake_mod_dir="$shelfwake_bin"
+    kurofoam_mod_dir="$kurofoam_bin"
 fi
 # Older SwiftPM (Xcode 26) builds no library for an automatic product, so archive the target's objects.
-if [ ! -f "$shelfwake_bin/libKuroform.a" ] && [ ! -f "$shelfwake_bin/Kuroform.o" ] && [ -d "$shelfwake_bin/Kuroform.build" ]; then
-    libtool -static -o "$shelfwake_bin/libKuroform.a" "$shelfwake_bin"/Kuroform.build/*.o
+if [ ! -f "$kurofoam_bin/libKurofoam.a" ] && [ ! -f "$kurofoam_bin/Kurofoam.o" ] && [ -d "$kurofoam_bin/Kurofoam.build" ]; then
+    libtool -static -o "$kurofoam_bin/libKurofoam.a" "$kurofoam_bin"/Kurofoam.build/*.o
 fi
 
-if [ -f "$shelfwake_bin/libKuroform.a" ]; then
-    shelfwake_link="$shelfwake_bin/libKuroform.a"
-elif [ -f "$shelfwake_bin/Kuroform.o" ]; then
-    shelfwake_link="$shelfwake_bin/Kuroform.o"
+if [ -f "$kurofoam_bin/libKurofoam.a" ]; then
+    kurofoam_link="$kurofoam_bin/libKurofoam.a"
+elif [ -f "$kurofoam_bin/Kurofoam.o" ]; then
+    kurofoam_link="$kurofoam_bin/Kurofoam.o"
 else
-    echo "Kuroform compiled binary not found in $shelfwake_bin" >&2
+    echo "Kurofoam compiled binary not found in $kurofoam_bin" >&2
     exit 1
 fi
 
-if [ ! -d "$shelfwake_bin/Kuroform_Kuroform.bundle" ]; then
-    echo "Kuroform resource bundle not found in $shelfwake_bin" >&2
+if [ ! -d "$kurofoam_bin/Kurofoam_Kurofoam.bundle" ]; then
+    echo "Kurofoam resource bundle not found in $kurofoam_bin" >&2
     exit 1
 fi
-cp -R "$shelfwake_bin/Kuroform_Kuroform.bundle" "$scratch/"
+cp -R "$kurofoam_bin/Kurofoam_Kurofoam.bundle" "$scratch/"
 
 xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
     -target arm64-apple-macosx26.0 -swift-version 6 -parse-as-library -warnings-as-errors \
-    -I "$shelfwake_mod_dir" \
+    -I "$kurofoam_mod_dir" \
     "$project_dir/scripts/CheckMacDesktop.swift" \
     "$project_dir/scripts/CheckMacClipboard.swift" \
     "$project_dir/scripts/CheckRewriteGuard.swift" \
@@ -159,7 +162,7 @@ xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
     "$project_dir/Shared/DictationError.swift" \
     "$project_dir/Shared/DictionaryRuleEditing.swift" \
     "$project_dir/Shared/TranscriptPolish.swift" \
-    "$shelfwake_link" \
+    "$kurofoam_link" \
     -o "$scratch/check-mac-desktop"
 
 run_fixture() {

@@ -55,4 +55,4 @@ In **Settings > General > Keyboard > Keyboards**, add **Kuro Speak** and turn on
 
 ## License
 
-MIT. See [LICENSE](LICENSE). The Kuroform dependency is also MIT. See [Design](DESIGN.md) and [Developer handoff](HANDOFF.md).
+MIT. See [LICENSE](LICENSE). The Kurofoam dependency is also MIT. See [Design](DESIGN.md) and [Developer handoff](HANDOFF.md).

@@ -3,7 +3,7 @@ import AVFoundation
 import Carbon
 import CoreAudio
 import Foundation
-import Kuroform
+import Kurofoam
 import Speech
 import SwiftUI
 
@@ -211,8 +211,8 @@ struct FixtureFailure: LocalizedError {
     }
 
     private static func checkDesignTokens() throws {
-        let palette = KuroformPalette.oceanic
-        let liveTokens: [(String, Color, KeyPath<KuroformModeValues, KuroformRGB>)] = [
+        let palette = KurofoamPalette.oceanic
+        let liveTokens: [(String, Color, KeyPath<KurofoamModeValues, KurofoamRGB>)] = [
             ("primaryTint", KuroDesign.primaryTint, \.primary),
             ("primaryForeground", KuroDesign.primaryForeground, \.primaryForeground),
             ("successTint", KuroDesign.successTint, \.success),
@@ -220,7 +220,7 @@ struct FixtureFailure: LocalizedError {
             ("errorTint", KuroDesign.errorTint, \.danger),
             ("errorForeground", KuroDesign.errorForeground, \.dangerForeground),
         ]
-        func sample(_ color: Color, _ name: NSAppearance.Name) throws -> KuroformRGB {
+        func sample(_ color: Color, _ name: NSAppearance.Name) throws -> KurofoamRGB {
             guard let appearance = NSAppearance(named: name) else {
                 throw FixtureFailure(message: "Missing appearance \(name.rawValue)")
             }
@@ -234,10 +234,10 @@ struct FixtureFailure: LocalizedError {
             }
             return (Double(srgb.redComponent), Double(srgb.greenComponent), Double(srgb.blueComponent))
         }
-        func differs(_ a: KuroformRGB, _ b: KuroformRGB) -> Bool {
+        func differs(_ a: KurofoamRGB, _ b: KurofoamRGB) -> Bool {
             abs(a.red - b.red) > 0.01 || abs(a.green - b.green) > 0.01 || abs(a.blue - b.blue) > 0.01
         }
-        func matches(_ a: KuroformRGB, _ b: KuroformRGB) -> Bool {
+        func matches(_ a: KurofoamRGB, _ b: KurofoamRGB) -> Bool {
             abs(a.red - b.red) <= 0.01 && abs(a.green - b.green) <= 0.01 && abs(a.blue - b.blue) <= 0.01
         }
         let systemHC = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
@@ -250,7 +250,7 @@ struct FixtureFailure: LocalizedError {
             try require(matches(light, expectedLight), "\(name) did not match oceanic light token")
             try require(matches(dark, expectedDark), "\(name) did not match oceanic dark token")
         }
-        let modeChecks: [(String, KeyPath<KuroformModeValues, KuroformRGB>)] = [
+        let modeChecks: [(String, KeyPath<KurofoamModeValues, KurofoamRGB>)] = [
             ("primary", \.primary), ("ring", \.ring), ("success", \.success),
             ("warning", \.warning), ("danger", \.danger),
         ]
@@ -259,9 +259,9 @@ struct FixtureFailure: LocalizedError {
             let dark = palette.values(dark: true, highContrast: false)[keyPath: keyPath]
             let lightHC = palette.values(dark: false, highContrast: true)[keyPath: keyPath]
             let darkHC = palette.values(dark: true, highContrast: true)[keyPath: keyPath]
-            try require(differs(light, dark), "Kuroform \(name) should differ between light and dark")
-            try require(differs(light, lightHC), "Kuroform \(name) should differ in light high contrast")
-            try require(differs(dark, darkHC), "Kuroform \(name) should differ in dark high contrast")
+            try require(differs(light, dark), "Kurofoam \(name) should differ between light and dark")
+            try require(differs(light, lightHC), "Kurofoam \(name) should differ in light high contrast")
+            try require(differs(dark, darkHC), "Kurofoam \(name) should differ in dark high contrast")
         }
     }
 

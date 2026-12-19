@@ -1,4 +1,4 @@
-import Kuroform
+import Kurofoam
 import SwiftUI
 
 @MainActor
@@ -83,7 +83,7 @@ struct OnboardingView: View {
                 }
             }
         }
-        .kuroformTint()
+        .kurofoamTint()
         .padding(24)
         .frame(width: Self.windowSize.width, height: Self.windowSize.height)
         .onAppear { permissions.startMonitoring() }
