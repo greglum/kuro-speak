@@ -80,13 +80,13 @@ echo "Mac audio tap isolation check passed"
 locate_kurofoam() {
     for candidate in \
         "${KUROFOAM_PATH:-}" \
-        "${SHELFWAKE_PATH:-}" \
         "$project_dir/DerivedData/SourcePackages/checkouts/kurofoam" \
         "$project_dir/DerivedData/SourcePackages/checkouts/shelfwake" \
         "$project_dir/../kurofoam" \
-        "$project_dir/../shelfwake"
+        "$project_dir/../shelfwake" \
+        "${SHELFWAKE_PATH:-}"
     do
-        if [ -n "$candidate" ] && [ -f "$candidate/Package.swift" ]; then
+        if [ -n "$candidate" ] && [ -f "$candidate/Package.swift" ] && grep -q 'name: "Kurofoam"' "$candidate/Package.swift"; then
             printf '%s\n' "$candidate"
             return 0
         fi
