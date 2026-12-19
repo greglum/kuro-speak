@@ -1,5 +1,5 @@
 import AppKit
-import Kuroform
+import Kurofoam
 import SwiftUI
 
 /// Semantic design tokens for Kuro Speak on macOS 26.
@@ -29,16 +29,16 @@ enum KuroDesign {
 
     // MARK: Semantic colors
 
-    static let primaryTint = Color.kuroform.primary
-    static let primaryForeground = Color.kuroform.primaryForeground
-    static let focusRing = Color.kuroform.ring
+    static let primaryTint = Color.kurofoam.primary
+    static let primaryForeground = Color.kurofoam.primaryForeground
+    static let focusRing = Color.kurofoam.ring
     /// Dedicated recording LED tint for the live mic dot and level meter.
     static let recordingTint = adaptive(light: 0xE5484D, dark: 0xEC6467, contrastLight: 0xB4232A, contrastDark: 0xFF8A8C)
     /// Amber for time running out and recoverable problems.
-    static let warningTint = Color.kuroform.warning
-    static let successTint = Color.kuroform.success
-    static let errorTint = Color.kuroform.danger
-    static let errorForeground = Color.kuroform.dangerForeground
+    static let warningTint = Color.kurofoam.warning
+    static let successTint = Color.kurofoam.success
+    static let errorTint = Color.kurofoam.danger
+    static let errorForeground = Color.kurofoam.dangerForeground
     static let primaryText = Color(nsColor: .labelColor)
     static let secondaryText = Color(nsColor: .secondaryLabelColor)
     static let hairlineBorder = Color(nsColor: .separatorColor)

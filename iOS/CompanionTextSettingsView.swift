@@ -1,4 +1,4 @@
-import Kuroform
+import Kurofoam
 import SwiftUI
 
 struct CompanionTextSettingsView: View {
@@ -23,7 +23,7 @@ struct CompanionTextSettingsView: View {
                         systemImage: "exclamationmark.triangle.fill"
                     )
                     .font(.caption)
-                    .foregroundStyle(Color.kuroform.warning)
+                    .foregroundStyle(Color.kurofoam.warning)
                 }
                 if preferences.dictionaryRules.isEmpty {
                     Text("No custom vocabulary or snippet rules yet.")

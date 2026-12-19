@@ -10,9 +10,9 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     SUPPORTS_MACCATALYST: NO
 packages:
-  Shelfwake:
-    url: https://github.com/greglum/shelfwake.git
-    exactVersion: 0.3.0
+  Kurofoam:
+    url: https://github.com/greglum/kurofoam.git
+    exactVersion: 0.5.0
 targets:
   PromptDictationMac:
     type: application
@@ -23,8 +23,8 @@ targets:
       - Shared/DictionaryRuleEditing.swift
       - Shared/TranscriptPolish.swift
     dependencies:
-      - package: Shelfwake
-        product: Kuroform
+      - package: Kurofoam
+        product: Kurofoam
     settings:
       base:
         PRODUCT_NAME: Kuro Speak
@@ -45,8 +45,8 @@ targets:
     dependencies:
       - target: PromptDictationKeyboard
         embed: true
-      - package: Shelfwake
-        product: Kuroform
+      - package: Kurofoam
+        product: Kurofoam
     entitlements:
       path: Configuration/Mobile.entitlements
       properties:

@@ -12,8 +12,8 @@ SCANNED_DIR_IGNORED_NAMES = {".DS_Store"}
 TOP_LEVEL_KEYS = {"name", "options", "settings", "packages", "targets", "schemes"}
 # Target keys that add build steps or unscanned build settings.
 FORBIDDEN_TARGET_KEYS = {"configFiles", "preBuildScripts", "postCompileScripts", "postBuildScripts", "buildRules", "buildToolPlugins"}
-SHELFWAKE_URL = "https://github.com/greglum/shelfwake.git"
-# exactVersion pins Shelfwake so a new tag cannot change a clean build.
+KUROFOAM_URL = "https://github.com/greglum/kurofoam.git"
+# exactVersion pins Kurofoam so a new tag cannot change a clean build.
 PACKAGE_KEYS = {"url", "exactVersion"}
 DEPENDENCY_KEYS = {"package", "target", "embed", "product"}
 
@@ -204,15 +204,15 @@ end
         if key not in TOP_LEVEL_KEYS:
             fail(yaml_path, project_value(key)[1], f"top-level key {key!r} is not allowed; allowed keys are {sorted(TOP_LEVEL_KEYS)} (TOP_LEVEL_KEYS in scripts/check_project_config.py)")
     packages, line = project_value("packages")
-    shelfwake = packages.get("Shelfwake") if isinstance(packages, dict) else None
+    kurofoam = packages.get("Kurofoam") if isinstance(packages, dict) else None
     if packages is not None and (
-        not isinstance(packages, dict) or not set(packages) <= {"Shelfwake"}
-        or ("Shelfwake" in packages and (
-            not isinstance(shelfwake, dict) or shelfwake.get("url") != SHELFWAKE_URL or not set(shelfwake) <= PACKAGE_KEYS))
+        not isinstance(packages, dict) or not set(packages) <= {"Kurofoam"}
+        or ("Kurofoam" in packages and (
+            not isinstance(kurofoam, dict) or kurofoam.get("url") != KUROFOAM_URL or not set(kurofoam) <= PACKAGE_KEYS))
     ):
-        fail(yaml_path, line, f"packages must contain only Shelfwake from {SHELFWAKE_URL} with keys {sorted(PACKAGE_KEYS)} (PACKAGE_KEYS in scripts/check_project_config.py)")
-    if isinstance(shelfwake, dict) and "exactVersion" not in shelfwake:
-        fail(yaml_path, line, "packages/Shelfwake must pin a release with exactVersion")
+        fail(yaml_path, line, f"packages must contain only Kurofoam from {KUROFOAM_URL} with keys {sorted(PACKAGE_KEYS)} (PACKAGE_KEYS in scripts/check_project_config.py)")
+    if isinstance(kurofoam, dict) and "exactVersion" not in kurofoam:
+        fail(yaml_path, line, "packages/Kurofoam must pin a release with exactVersion")
     # Scheme actions (top-level or per target) and generator commands run scripts too.
     for path in sorted(key_lines):
         if path.rsplit("/", 1)[-1] in ("preActions", "postActions", "preGenCommand", "postGenCommand"):
@@ -233,9 +233,9 @@ end
         deps, line = project_value(f"targets/{name}/dependencies")
         for dep in deps if isinstance(deps, list) else [] if deps is None else [deps]:
             if (not isinstance(dep, dict) or not set(dep) <= DEPENDENCY_KEYS or {"package", "target"} <= set(dep)
-                    or ("product" in dep and dep != {"package": "Shelfwake", "product": "Kuroform"})
-                    or not (dep.get("package") == "Shelfwake" or dep.get("target") in targets)):
-                fail(yaml_path, line, f"targets/{name}/dependencies entry {dep!r} must be package Shelfwake or a project target, with keys {sorted(DEPENDENCY_KEYS)} (DEPENDENCY_KEYS in scripts/check_project_config.py)")
+                    or ("product" in dep and dep != {"package": "Kurofoam", "product": "Kurofoam"})
+                    or not (dep.get("package") == "Kurofoam" or dep.get("target") in targets)):
+                fail(yaml_path, line, f"targets/{name}/dependencies entry {dep!r} must be package Kurofoam or a project target, with keys {sorted(DEPENDENCY_KEYS)} (DEPENDENCY_KEYS in scripts/check_project_config.py)")
     for rel_dir in SCANNED_DIRS:
         for path in sorted(Path(rel_dir).rglob("*")):
             if path.is_file() and path.suffix not in SCANNED_DIR_SUFFIXES and path.name not in SCANNED_DIR_IGNORED_NAMES:

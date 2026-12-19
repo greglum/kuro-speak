@@ -148,7 +148,7 @@ def yml(old, new):
     return {"project.yml": BASE_PROJECT_YML.replace(old, new, 1)}
 
 
-SHELFWAKE = "packages:\n  Shelfwake:\n    url: https://github.com/greglum/shelfwake.git\n    exactVersion: 0.3.0\n"
+KUROFOAM = "packages:\n  Kurofoam:\n    url: https://github.com/greglum/kurofoam.git\n    exactVersion: 0.5.0\n"
 BAD_PBXPROJ = (
     "// !$*UTF8*$!\n{\n\tarchiveVersion = 1;\n\tobjectVersion = 77;\n\tobjects = {\n"
     '\t\tAAA = {isa = PBXProject; projectDirPath = "/tmp/evil"; projectRoot = ""; targets = (); buildConfigurationList = BBB;};\n'
@@ -228,19 +228,19 @@ CASES = [
     ("bad_p_postfix_bang_slash_hides_urlsession", "URLSession", {POLISH: "let a: Int? = 10; _ = a!/2; _ = URLSession.shared // comment\n"}, {}),
     # Class 4: code outside the scanned folders.
     ("bad_q_unknown_source_dir", "sources", yml("sources: [Mac]", "sources: [Mac, Vendor]"), {}),
-    ("bad_q_extra_package", "packages", yml("targets:\n", SHELFWAKE + "  Extra:\n    url: https://example.com/extra.git\n    from: 1.0.0\ntargets:\n"), {}),
-    ("valid_q_shelfwake_package", None, yml("targets:\n", SHELFWAKE + "targets:\n"), {}),
+    ("bad_q_extra_package", "packages", yml("targets:\n", KUROFOAM + "  Extra:\n    url: https://example.com/extra.git\n    from: 1.0.0\ntargets:\n"), {}),
+    ("valid_q_kurofoam_package", None, yml("targets:\n", KUROFOAM + "targets:\n"), {}),
     ("valid_q_empty_packages", None, yml("targets:\n", "packages: {}\ntargets:\n"), {}),
-    ("bad_q_shelfwake_local_path", "PACKAGE_KEYS", yml("targets:\n", SHELFWAKE + "    path: ../shelfwake\ntargets:\n"), {}),
-    ("bad_q_shelfwake_floating_version", "exactVersion", yml("targets:\n", SHELFWAKE.replace("exactVersion: 0.3.0", "from: 0.3.0") + "targets:\n"), {}),
+    ("bad_q_kurofoam_local_path", "PACKAGE_KEYS", yml("targets:\n", KUROFOAM + "    path: ../kurofoam\ntargets:\n"), {}),
+    ("bad_q_kurofoam_floating_version", "exactVersion", yml("targets:\n", KUROFOAM.replace("exactVersion: 0.5.0", "from: 0.5.0") + "targets:\n"), {}),
     ("bad_q_top_level_include", "TOP_LEVEL_KEYS", yml("targets:\n", "include: [extra.yml]\ntargets:\n"), {}),
     ("bad_q_dependency_framework", "dependencies", yml("    sources: [Mac]\n", "    sources: [Mac]\n    dependencies: [{framework: Evil.framework}]\n"), {}),
     ("bad_q_dependency_extra_key", "DEPENDENCY_KEYS", yml(
-        "    sources: [Mac]\n", "    sources: [Mac]\n    dependencies: [{package: Shelfwake, framework: Evil.framework}]\n"), {}),
+        "    sources: [Mac]\n", "    sources: [Mac]\n    dependencies: [{package: Kurofoam, framework: Evil.framework}]\n"), {}),
     ("bad_q_source_dot", "must be a plain path", yml("sources: [Mac]", 'sources: ["."]'), {}),
     ("bad_q_mac_post_compile_script", "postCompileScripts", yml("    sources: [Mac]\n", "    sources: [Mac]\n    postCompileScripts: [{script: make}]\n"), {}),
     ("bad_q_mac_build_rules", "buildRules", yml("    sources: [Mac]\n", "    sources: [Mac]\n    buildRules: [{fileType: sourcecode.swift, script: make}]\n"), {}),
-    ("bad_q_mac_build_tool_plugins", "buildToolPlugins", yml("    sources: [Mac]\n", "    sources: [Mac]\n    buildToolPlugins: [{plugin: Gen, package: Shelfwake}]\n"), {}),
+    ("bad_q_mac_build_tool_plugins", "buildToolPlugins", yml("    sources: [Mac]\n", "    sources: [Mac]\n    buildToolPlugins: [{plugin: Gen, package: Kurofoam}]\n"), {}),
     ("bad_q_scheme_pre_action", "preActions", yml("targets:\n", "schemes:\n  Mac:\n    build:\n      targets: {PromptDictationMac: all}\n      preActions: [{script: make}]\ntargets:\n"), {}),
     ("bad_q_post_gen_command", "postGenCommand", yml("targets:\n", "options:\n  postGenCommand: make\ntargets:\n"), {}),
     ("bad_q_target_scheme_action", "preActions", yml("  PromptDictationMac:\n", "  PromptDictationMac:\n    scheme:\n      preActions: [{script: make}]\n"), {}),
