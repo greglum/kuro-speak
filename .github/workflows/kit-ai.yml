@@ -26,7 +26,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request' || github.event_name == 'issues' ||
       startsWith(github.event.comment.body || github.event.review.body || '', '@gemini-cli')
-    uses: greglum/workflow-kit/.github/workflows/gemini.yml@a77dbecd33362db131921ba68103b4a91b1de721 # v1.2.5
+    uses: greglum/workflow-kit/.github/workflows/gemini.yml@bf4cb3355333f1666db08dc713dc29ea4613e200 # v1.2.8
     permissions:
       contents: read
       issues: write
